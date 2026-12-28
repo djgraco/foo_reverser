@@ -45,9 +45,13 @@ def main() -> None:
     ]
     for path, machine, _ in dlls:
         verify_machine(path, machine)
-    notices = [ROOT / name for name in (
-        "LICENSE", "LICENSE-EXCEPTION.txt", "THIRD_PARTY_NOTICES.txt"
-    )]
+    # foobar2000 displays license.txt on component installation. Put the
+    # linking exception first so the permission is visible before the GPL text.
+    license_text = (
+        (ROOT / "LICENSE-EXCEPTION.txt").read_text(encoding="utf-8") + "\n\n" +
+        (ROOT / "LICENSE").read_text(encoding="utf-8")
+    )
+    notices = [ROOT / "THIRD_PARTY_NOTICES.txt"]
     repository = "https://github.com/djgraco/foo_reverser"
     revision = args.release_tag or os.environ.get("GITHUB_SHA", "")
     if args.release_tag is None and not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
@@ -57,17 +61,18 @@ def main() -> None:
         "Reverse Player (foo_reverser)\n"
         "Corresponding source code and build instructions:\n"
         f"{source_url}\n"
-        "See LICENSE and LICENSE-EXCEPTION.txt for the license terms.\n"
+        "See license.txt for the license terms and linking exception.\n"
     )
     DIST.mkdir(exist_ok=True)
     package = DIST / filename
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path, _, name in dlls:
             zf.write(path, name)
+        zf.writestr("license.txt", license_text)
         for path in notices:
             zf.write(path, path.name)
         zf.writestr("SOURCE.txt", source_notice)
-    expected_names = [entry[2] for entry in dlls] + [path.name for path in notices] + ["SOURCE.txt"]
+    expected_names = [entry[2] for entry in dlls] + ["license.txt"] + [path.name for path in notices] + ["SOURCE.txt"]
     with zipfile.ZipFile(package) as zf:
         if zf.testzip() is not None or zf.namelist() != expected_names:
             raise RuntimeError("Package integrity check failed")
