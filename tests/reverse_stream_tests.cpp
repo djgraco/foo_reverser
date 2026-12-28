@@ -1,4 +1,5 @@
 #include "../src/reverse_path.h"
+#include "../src/reverse_preferences.h"
 #include "../src/reverse_stream.h"
 #include "../src/pcm_cache.h"
 
@@ -32,6 +33,27 @@ void expect_throw(F&& f, const char* message) {
         thrown = true;
     }
     require(thrown, message);
+}
+
+void test_playlist_destination_preferences() {
+    require(std::string_view(default_dedicated_playlist_name) == "Reversed", "Wrong default dedicated playlist name");
+    require(normalize_dedicated_playlist_name("") == "Reversed", "Empty playlist name must use default");
+    require(normalize_dedicated_playlist_name(" \t\r\n") == "Reversed", "Whitespace-only name must use default");
+    require(normalize_dedicated_playlist_name("Reverse Mixes (2026)") == "Reverse Mixes (2026)",
+            "Custom playlist name changed");
+    const std::string utf8_name = "Nagrania odwr\xc3\xb3" "cone";
+    require(normalize_dedicated_playlist_name(utf8_name) == utf8_name, "UTF-8 playlist name changed");
+    require(normalize_dedicated_playlist_name(" Reversed ") == " Reversed ", "Non-empty name must be preserved");
+    require(default_playlist_destination_mode == playlist_destination_mode::create_new,
+            "The default destination must preserve the existing behavior");
+    require(playlist_destination_mode_from_config(0) == playlist_destination_mode::create_new,
+            "Create-new setting changed");
+    require(playlist_destination_mode_from_config(1) == playlist_destination_mode::append_dedicated,
+            "Append setting changed");
+    for (const auto invalid : {std::int64_t{-1}, std::int64_t{2}, std::numeric_limits<std::int64_t>::max()}) {
+        require(playlist_destination_mode_from_config(invalid) == playlist_destination_mode::create_new,
+                "Unknown destination mode must fall back to create-new");
+    }
 }
 
 void test_paths() {
@@ -396,11 +418,12 @@ void test_stream_failures() {
 } // namespace
 
 void run_reverse_stream_tests() {
+    test_playlist_destination_preferences();
     test_paths();
     test_source_title();
     test_toggle_locations();
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, original filename/title fallback, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

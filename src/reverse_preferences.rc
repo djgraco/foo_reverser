@@ -8,6 +8,14 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8, "MS Shell Dlg", 400, 0, 1
 BEGIN
-    CONTROL "Reverse &track order when creating a playlist", IDC_REVERSE_PLAYLIST_ORDER,
-            "Button", BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 8, 8, 308, 14
+    GROUPBOX "Playlist destination", -1, 8, 6, 316, 95
+    CONTROL "Create a &new playlist", IDC_DESTINATION_CREATE_NEW,
+            "Button", BS_AUTORADIOBUTTON | WS_TABSTOP | WS_GROUP, 16, 19, 300, 13
+    CONTROL "&Append to a dedicated playlist", IDC_DESTINATION_APPEND,
+            "Button", BS_AUTORADIOBUTTON, 16, 34, 300, 13
+    LTEXT "Dedicated &playlist name:", IDC_DEDICATED_NAME_LABEL, 16, 51, 300, 10, WS_GROUP
+    EDITTEXT IDC_DEDICATED_NAME, 16, 63, 300, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "Used when creating or recreating a dedicated playlist.", IDC_DEDICATED_NAME_HINT, 16, 81, 300, 10
+    CONTROL "Reverse &track order", IDC_REVERSE_PLAYLIST_ORDER,
+            "Button", BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 8, 109, 308, 14
 END

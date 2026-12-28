@@ -47,6 +47,7 @@
     <ClInclude Include="..\src\reverse_pcm.h" />
     <ClInclude Include="..\src\pcm_cache.h" />
     <ClInclude Include="..\src\reverse_path.h" />
+    <ClInclude Include="..\src\reverse_preferences.h" />
     <ClInclude Include="..\src\reverse_stream.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
