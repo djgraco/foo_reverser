@@ -94,6 +94,10 @@ public:
         redirect_guard guard;
         reader_->get_info(subsong, info, abort);
 
+        // The virtual URL is not a useful display filename. Supply a title
+        // for untagged sources without changing real tags or writing a file.
+        ensure_source_title(info, source_);
+
         // A checksum of the FORWARD PCM is no longer valid for reversed PCM.
         // Keep source metadata and codec info; do not write to the source file.
         info.info_remove("MD5");

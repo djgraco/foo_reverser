@@ -90,6 +90,30 @@ inline std::string get_source_path(std::string_view path) {
     return source;
 }
 
+// source is the decoded canonical UTF-8 path, not the virtual hex URL.
+// Both Windows separator forms are accepted; keep the extension and the
+// original filename bytes, including spaces and non-ASCII characters.
+inline std::string_view source_filename(std::string_view source) noexcept {
+    const auto separator = source.find_last_of("\\/");
+    return separator == std::string_view::npos ? source : source.substr(separator + 1);
+}
+
+// Use the filename only when the source has no non-empty TITLE value.
+// Works with the SDK's file_info and the portable test metadata fixture.
+// Existing (including multiple) title values and all other tags are kept.
+template <typename Info>
+void ensure_source_title(Info& info, std::string_view source) {
+    const auto count = info.meta_get_count_by_name("TITLE");
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* value = info.meta_get("TITLE", i);
+        if (value && *value) return;
+    }
+    const auto name = source_filename(source);
+    if (!name.empty()) {
+        info.meta_set_ex("TITLE", 5, name.data(), name.size());
+    }
+}
+
 // A track location comprises both the path and the foobar2000 subsong ID.
 // Applying Reverse Player twice returns the original location, with no
 // nested reverse decoder. This also handles a mixed selection consistently.

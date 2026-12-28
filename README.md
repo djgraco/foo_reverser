@@ -32,7 +32,7 @@ Open **Preferences > Advanced > Tools > Reverse Player (foo_reverser)** and togg
 
 This is foobar2000's native persisted checkbox. It affects only newly created playlists and takes effect on the next invocation of the context-menu command; no restart is required. Applying Reverse twice with the same setting restores both the original track direction and order. The setting does not affect PCM precision, caching or seeking.
 
-The virtual path itself is hex-encoded; track displays that fall back to the filename instead of tags may therefore show the encoded path. Metadata and title-format behavior need practical testing, especially with untagged files.
+The original tags are retained. When no non-empty TITLE is available, the virtual track uses the original filename (including its extension) as its TITLE, without a prefix. This does not write tags to the source file; Converter may include the fallback title when transferring metadata. The virtual path itself is still hex-encoded, so fields or views displaying the raw path or filename may show that encoded value. Previously cached virtual track information may need to be reloaded.
 
 ## Initial manual test checklist
 

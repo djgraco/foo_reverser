@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -86,6 +88,69 @@ void test_paths() {
                            "reverser://gg", "reverser://66%20"}) {
         expect_throw<std::invalid_argument>([&] { (void)get_source_path(bad); },
                                             "Malformed URL was accepted");
+    }
+}
+
+// Match the subset of file_info's API used by ensure_source_title(). Keeping
+// this fixture SDK-independent makes the same tests run under MSVC and ASan.
+struct test_metadata {
+    std::map<std::string, std::vector<std::string>, std::less<>> tags;
+    unsigned set_calls = 0;
+
+    std::size_t meta_get_count_by_name(const char* name) const {
+        const auto it = tags.find(name);
+        return it == tags.end() ? 0 : it->second.size();
+    }
+    const char* meta_get(const char* name, std::size_t index) const {
+        const auto it = tags.find(name);
+        if (it == tags.end() || index >= it->second.size()) return nullptr;
+        return it->second[index].c_str();
+    }
+    void meta_set_ex(const char* name, std::size_t name_size,
+                     const char* value, std::size_t value_size) {
+        ++set_calls;
+        tags[std::string(name, name_size)] = {std::string(value, value_size)};
+    }
+};
+
+void test_source_title() {
+    const std::array<std::pair<std::string, std::string>, 6> cases{{
+        {R"(file://C:\Music\Track.flac)", "Track.flac"},
+        {R"(file://d:\A & B\track #1%2.mp3)", "track #1%2.mp3"},
+        {"file://E:/Music/Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.wav",
+         "Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.wav"},
+        {R"(file://\\?\F:\Long Folder\recording.wav)", "recording.wav"},
+        {"file://G:/recording", "recording"},
+        {"file://H:/folder/part.2.m4a", "part.2.m4a"},
+    }};
+    for (const auto& [source, expected] : cases) {
+        const auto decoded = get_source_path(make_reverse_path(source));
+        require(source_filename(decoded) == expected, "Incorrect original filename");
+        for (const bool empty_title : {false, true}) {
+            test_metadata info;
+            info.tags = {{"ARTIST", {"Artist A", "Artist B"}}, {"COMMENT", {"test"}},
+                         {"CUSTOM TAG", {"value"}}};
+            if (empty_title) info.tags["TITLE"] = {"", ""};
+            auto expected_tags = info.tags;
+            expected_tags["TITLE"] = {expected};
+            ensure_source_title(info, decoded);
+            require(info.tags == expected_tags && info.set_calls == 1,
+                    "Missing title fallback changed other metadata or filename");
+            ensure_source_title(info, decoded);
+            require(info.tags == expected_tags && info.set_calls == 1,
+                    "Repeated title lookup changed metadata");
+        }
+        for (const std::vector<std::string>& titles : {
+                 std::vector<std::string>{"Original"},
+                 std::vector<std::string>{"First", "Second"},
+                 std::vector<std::string>{"", "Second"}}) {
+            test_metadata info;
+            info.tags = {{"TITLE", titles}, {"ARTIST", {"Artist"}}};
+            const auto before = info.tags;
+            ensure_source_title(info, decoded);
+            require(info.tags == before && info.set_calls == 0,
+                    "Existing title values were modified");
+        }
     }
 }
 
@@ -332,9 +397,10 @@ void test_stream_failures() {
 
 void run_reverse_stream_tests() {
     test_paths();
+    test_source_title();
     test_toggle_locations();
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, original filename/title fallback, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }
