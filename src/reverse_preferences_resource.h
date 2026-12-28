@@ -1,0 +1,4 @@
+#pragma once
+
+#define IDD_REVERSE_PREFERENCES 101
+#define IDC_REVERSE_PLAYLIST_ORDER 1001

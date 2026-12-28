@@ -1,0 +1,13 @@
+#include <winres.h>
+#include "reverse_preferences_resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_REVERSE_PREFERENCES DIALOGEX 0, 0, 332, 288
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 8, "MS Shell Dlg", 400, 0, 1
+BEGIN
+    CONTROL "Reverse &track order when creating a playlist", IDC_REVERSE_PLAYLIST_ORDER,
+            "Button", BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 8, 8, 308, 14
+END

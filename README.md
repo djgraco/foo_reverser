@@ -25,12 +25,12 @@ By default the selected track order is preserved. Duplicates and subsong IDs are
 
 ### Playlist order preference
 
-Open **Preferences > Advanced > Tools > Reverse Player (foo_reverser)** and toggle **Reverse track order when creating a playlist**.
+Open **Preferences > Tools > Reverse Player** and toggle **Reverse track order when creating a playlist**.
 
 - Unchecked (default): A, B, C become reversed A, reversed B, reversed C.
 - Checked: A, B, C become reversed C, reversed B, reversed A.
 
-This is foobar2000's native persisted checkbox. It affects only newly created playlists and takes effect on the next invocation of the context-menu command; no restart is required. Applying Reverse twice with the same setting restores both the original track direction and order. The setting does not affect PCM precision, caching or seeking.
+The native checkbox uses the same persisted configuration key as the previous Advanced Preferences setting. Changes are saved with Apply or OK, and Cancel discards unapplied changes. Reset restores the default (unchecked) for preview until applied. The setting affects only newly created playlists and takes effect on the next invocation of the context-menu command; no restart is required. Applying Reverse twice with the same setting restores both the original track direction and order. The setting does not affect PCM precision, caching or seeking.
 
 The original tags are retained. When no non-empty TITLE is available, the virtual track uses the original filename (including its extension) as its TITLE, without a prefix. This does not write tags to the source file; Converter may include the fallback title when transferring metadata. The virtual path itself is still hex-encoded, so fields or views displaying the raw path or filename may show that encoded value. Previously cached virtual track information may need to be reloaded.
 
@@ -39,7 +39,7 @@ The original tags are retained. When no non-empty TITLE is available, the virtua
 - Install the combined component package from a successful Build workflow in a test foobar2000 installation. Use the architecture normally installed.
 - Select a short WAV or FLAC, invoke the context-menu command with the keyboard, check the new playlist and listen to the result. Verify the original playlist remains intact.
 - Test seeking to start, middle and end; stop during preparation of a longer file; then play another track.
-- Test a selection with multiple tracks in both playlist-order settings, a track with a nonzero subsong ID if available, and applying the command a second time to restore original locations and order. Confirm that the setting is saved after restarting foobar2000.
+- Test a selection with multiple tracks in both playlist-order settings, a track with a nonzero subsong ID if available, and applying the command a second time to restore original locations and order. Confirm that the setting is saved after restarting foobar2000. Verify migration from an older build with the checkbox enabled, keyboard/NVDA operation, Apply, Cancel, Reset, and both light and dark modes.
 - Convert a reversed 16- or 24-bit lossless test file without DSP, ReplayGain or dither and compare whole PCM frames to an independently reversed result. Test stereo channel order and a longer file that exceeds the RAM cache.
 - Verify that newly created virtual tracks can be saved and reopened, that source tags are not modified, and that actual temporary-file resources are released after stopping or completing decoding.
 

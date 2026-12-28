@@ -1,8 +1,8 @@
 #include "reverse_path.h"
+#include "reverse_preferences.h"
 
 #include <foobar2000/SDK/foobar2000-lite.h>
 #include <foobar2000/SDK/contextmenu.h>
-#include <foobar2000/SDK/advconfig_impl.h>
 #include <foobar2000/SDK/playlist.h>
 #include <foobar2000/SDK/popup_message.h>
 
@@ -11,20 +11,6 @@ namespace {
 
 constexpr char menu_name[] = "Reverse (foo_reverser)";
 constexpr char playlist_base_name[] = "Reverse Player";
-
-// Use foobar2000's own persisted Advanced Preferences; no custom UI or
-// restart is necessary. The storage name is independent of other components.
-constexpr GUID preferences_guid = {
-    0x10cc99c7, 0xe845, 0x4831, {0xa2, 0xa7, 0x04, 0x16, 0x34, 0x90, 0x3b, 0x27}};
-constexpr GUID reverse_order_guid = {
-    0x6f27fbfe, 0x2daf, 0x4a77, {0x93, 0x46, 0x19, 0x5e, 0x53, 0x1e, 0x9f, 0xfc}};
-
-static advconfig_branch_factory preferences_branch(
-    "Reverse Player (foo_reverser)", preferences_guid, advconfig_entry::guid_branch_tools, 0);
-static advconfig_checkbox_factory reverse_playlist_order(
-    "Reverse track order when creating a playlist", "foo_reverser.reverse_playlist_order",
-    reverse_order_guid, preferences_guid, 0, default_reverse_playlist_order);
-
 
 std::string next_playlist_name(playlist_manager& playlists) {
     if (playlists.find_playlist(playlist_base_name) == SIZE_MAX) {
@@ -84,7 +70,7 @@ public:
             metadb_handle_list targets;
             auto db = metadb::get();
             const auto count = tracks.get_count();
-            const bool reverse_order = reverse_playlist_order.get();
+            const bool reverse_order = get_reverse_playlist_order();
             for (std::size_t i = 0; i < count; ++i) {
                 const auto track = tracks.get_item(playlist_source_index(i, count, reverse_order));
                 if (!track || !can_toggle_location(track->get_path())) {

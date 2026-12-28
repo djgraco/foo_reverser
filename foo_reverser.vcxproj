@@ -52,11 +52,17 @@
     <ClCompile Include="src\sdk_pcm_cache.cpp" />
     <ClCompile Include="src\reverse_input.cpp" />
     <ClCompile Include="src\reverse_contextmenu.cpp" />
+    <ClCompile Include="src\reverse_preferences.cpp" />
     <ClInclude Include="src\reverse_pcm.h" />
     <ClInclude Include="src\pcm_cache.h" />
     <ClInclude Include="src\sdk_pcm_cache.h" />
     <ClInclude Include="src\reverse_path.h" />
     <ClInclude Include="src\reverse_stream.h" />
+    <ClInclude Include="src\reverse_preferences.h" />
+    <ClInclude Include="src\reverse_preferences_resource.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\reverse_preferences.rc" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="sdk\pfc\pfc.vcxproj">
