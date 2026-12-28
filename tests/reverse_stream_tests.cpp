@@ -89,6 +89,55 @@ void test_paths() {
     }
 }
 
+void test_toggle_locations() {
+    const std::string first = R"(file://C:\Music\album.flac)";
+    const std::string second = R"(file://D:\Music\single.mp3)";
+    const auto reversed_second = make_reverse_path(second);
+    // Mixed selection with distinct subsong IDs and a duplicate location.
+    const std::array<reverse_location, 4> selected{{
+        {first, 7}, {reversed_second, 0}, {first, 18}, {first, 7}
+    }};
+    const std::array<std::string, 4> expected{{
+        make_reverse_path(first), second, make_reverse_path(first), make_reverse_path(first)
+    }};
+    require(!default_reverse_playlist_order, "Default order is not preserved");
+    for (const bool reverse_order : {false, true}) {
+        std::vector<reverse_location> result;
+        for (std::size_t i = 0; i < selected.size(); ++i) {
+            const auto& track = selected[playlist_source_index(i, selected.size(), reverse_order)];
+            require(can_toggle_location(track.path), "Supported location disabled");
+            result.push_back(toggle_reverse_location(track.path, track.subsong));
+        }
+        require(result.size() == selected.size(), "Selection lost an entry");
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            const auto original_index = reverse_order ? selected.size() - 1 - i : i;
+            require(result[i].path == expected[original_index], "Selection order or direction changed");
+            require(result[i].subsong == selected[original_index].subsong, "Subsong ID changed");
+        }
+
+        // Re-running with the same setting restores the original locations
+        // AND their original order, for either preference value.
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            const auto& track = result[playlist_source_index(i, result.size(), reverse_order)];
+            const auto restored = toggle_reverse_location(track.path, track.subsong);
+            require(restored.path == selected[i].path && restored.subsong == selected[i].subsong,
+                    "Double reversal did not restore original selection location and order");
+        }
+        require(playlist_source_index(0, 1, reverse_order) == 0, "Single-track order changed");
+        expect_throw<std::out_of_range>([&] { (void)playlist_source_index(0, 0, reverse_order); },
+                                        "Empty selection indexing accepted");
+        expect_throw<std::out_of_range>([&] { (void)playlist_source_index(4, 4, reverse_order); },
+                                        "Invalid selection index accepted");
+    }
+
+    constexpr std::string_view network = "https://example.test/stream";
+    require(!can_toggle_location(network), "Unsupported network source enabled");
+    expect_throw<std::invalid_argument>([&] { (void)toggle_reverse_location(network, 0); },
+                                       "Unsupported selection entry accepted");
+    expect_throw<std::invalid_argument>([] { (void)toggle_reverse_location("reverser://zz", 1); },
+                                       "Malformed reverse path accepted");
+}
+
 void test_seek() {
     require(seek_frame(0.0, 48000, 48000) == 0, "Seek to zero");
     require(seek_frame(-1.0, 48000, 48000) == 0, "Negative seek");
@@ -283,8 +332,9 @@ void test_stream_failures() {
 
 void run_reverse_stream_tests() {
     test_paths();
+    test_toggle_locations();
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

@@ -2,7 +2,7 @@
 
 An independent foobar2000 component by DJ Graco for playing and converting audio in reverse.
 
-**Development status:** the reverse PCM input decoder is implemented, including the hybrid RAM/disk cache, SDK file adapter and sample-accurate seeking in the reversed stream. The context menu and actual in-foobar2000 tests are still pending. This is not a user-ready release.
+**Development status:** the reverse PCM input decoder is implemented, including the hybrid RAM/disk cache, SDK file adapter and sample-accurate seeking in the reversed stream. The native playlist context-menu command is implemented. Actual in-foobar2000 tests are still pending; this is an initial test build, not a user-ready release.
 
 ## Reverse decoding
 
@@ -11,14 +11,44 @@ An independent foobar2000 component by DJ Graco for playing and converting audio
 - The original decoder is selected through foobar2000's input manager. The source is decoded once from start to EOF (no looping, source seeking or DoP), using native PCM precision without extra resampling, gain adjustment or dither by Reverse Player. Source decoder options still apply.
 - The cache defaults to 64 MiB per instance and spills into a temporary file through the SDK. It is local to the decoder instance and published only after successful full decoding. Startup latency and temporary disk usage therefore depend on the source length.
 - Reverse output preserves frame alignment, rate and channel layout. Seeking is based on the actual decoded frame count. Source metadata is preserved, except the forward PCM MD5 technical info is removed and a `reversed` technical field is added. Virtual tracks are read-only; the source file is not modified.
-- The context menu will be added next. This implementation has not yet been tested inside foobar2000, including virtual path handling, decoder compatibility and Converter integration.
+- This implementation has not yet been tested inside foobar2000, including virtual path handling, decoder compatibility and Converter integration.
+
+## Using the context menu
+
+1. Select one or more local tracks in a foobar2000 playlist.
+2. Open the context menu (keyboard: Shift+F10 or Context Menu key).
+3. Choose **Utilities > Reverse (foo_reverser)**.
+4. The component creates and activates a new playlist named **Reverse Player** (or **Reverse Player (2)**, etc., when that name is already in use). The new entries are selected and the first is focused; playback is not started automatically.
+5. Play the entries normally, or use foobar2000's Converter to export reversed audio.
+
+By default the selected track order is preserved. Duplicates and subsong IDs are always preserved. Applying the same command to an already reversed entry produces an entry for its original track, not a nested reverse decoder. A mixed selection toggles each selected track individually. Unsupported path types disable the command for the entire selection; the decoder validates the actual local file and duration later. The source files and previous playlists are left untouched. Track information is requested asynchronously after creating the new playlist, without decoding audio at menu invocation.
+
+### Playlist order preference
+
+Open **Preferences > Advanced > Tools > Reverse Player (foo_reverser)** and toggle **Reverse track order when creating a playlist**.
+
+- Unchecked (default): A, B, C become reversed A, reversed B, reversed C.
+- Checked: A, B, C become reversed C, reversed B, reversed A.
+
+This is foobar2000's native persisted checkbox. It affects only newly created playlists and takes effect on the next invocation of the context-menu command; no restart is required. Applying Reverse twice with the same setting restores both the original track direction and order. The setting does not affect PCM precision, caching or seeking.
+
+The virtual path itself is hex-encoded; track displays that fall back to the filename instead of tags may therefore show the encoded path. Metadata and title-format behavior need practical testing, especially with untagged files.
+
+## Initial manual test checklist
+
+- Install the combined component package from a successful Build workflow in a test foobar2000 installation. Use the architecture normally installed.
+- Select a short WAV or FLAC, invoke the context-menu command with the keyboard, check the new playlist and listen to the result. Verify the original playlist remains intact.
+- Test seeking to start, middle and end; stop during preparation of a longer file; then play another track.
+- Test a selection with multiple tracks in both playlist-order settings, a track with a nonzero subsong ID if available, and applying the command a second time to restore original locations and order. Confirm that the setting is saved after restarting foobar2000.
+- Convert a reversed 16- or 24-bit lossless test file without DSP, ReplayGain or dither and compare whole PCM frames to an independently reversed result. Test stereo channel order and a longer file that exceeds the RAM cache.
+- Verify that newly created virtual tracks can be saved and reopened, that source tags are not modified, and that actual temporary-file resources are released after stopping or completing decoding.
 
 ## Build
 
 - foobar2000 SDK 2026-12-03 (downloaded from the official site, verified against the pinned SHA-256).
 - Visual Studio 2022 / MSVC v143, C++20, Windows 10 SDK.
 - Windows x86 (Win32) and x64.
-- The build compiles and runs the standalone PCM, cache, virtual path and decode lifecycle tests for both architectures before building the DLL.
+- The build compiles and runs the standalone PCM, cache, virtual path, selection/subsong and decode lifecycle tests for both architectures before building the DLL.
 - GitHub Actions first runs the portable core tests on Linux with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. Both Build and Release require these checks to pass. The Windows builds then run their native MSVC tests. This does not yet test the DLL inside foobar2000.
 - Run the **Build** workflow from the Actions tab, or push a change to the repository. Pull requests also build.
 - Download the `foo_reverser-component` artifact from a successful run. It contains a single `foo_reverser.fb2k-component` package for both architectures and its SHA-256.

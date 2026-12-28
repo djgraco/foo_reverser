@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -86,6 +88,36 @@ inline std::string get_source_path(std::string_view path) {
         throw std::invalid_argument("Reverse Player requires a local file path");
     }
     return source;
+}
+
+// A track location comprises both the path and the foobar2000 subsong ID.
+// Applying Reverse Player twice returns the original location, with no
+// nested reverse decoder. This also handles a mixed selection consistently.
+struct reverse_location {
+    std::string path;
+    std::uint32_t subsong;
+};
+
+inline reverse_location toggle_reverse_location(std::string_view path, std::uint32_t subsong) {
+    return {is_reverse_path(path) ? get_source_path(path) : make_reverse_path(path), subsong};
+}
+
+// For quick menu availability checks only; exact URL validation is performed
+// by toggle_reverse_location() before any playlist is created.
+inline bool can_toggle_location(std::string_view path) noexcept {
+    return is_local_source_path(path) || is_reverse_path(path);
+}
+
+// The configured order only changes the mapping from destination index to
+// selected track index. It does not change direction or PCM within a track.
+inline constexpr bool default_reverse_playlist_order = false;
+
+inline std::size_t playlist_source_index(std::size_t index, std::size_t count,
+                                         bool reverse_order) {
+    if (index >= count) {
+        throw std::out_of_range("Reverse Player selection index out of range");
+    }
+    return reverse_order ? count - 1 - index : index;
 }
 
 } // namespace foo_reverser
