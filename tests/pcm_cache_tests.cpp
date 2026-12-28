@@ -238,7 +238,8 @@ void test_block_boundaries() {
     const auto boundary = block / frame_bytes;
     const auto frames = boundary * 2 + 11;
     const auto data = patterned_pcm<S>(frames * format.channels);
-    for (const auto limit : {block, block * 3}) {
+    for (const auto limit : {foo_reverser::pcm::ram_cache_limit_bytes(1),
+                             foo_reverser::pcm::ram_cache_limit_bytes(3)}) {
         disk_state state;
         cache_t<S> cache(format, factory<S>(state), limit);
         for (std::size_t pos = 0; pos < frames;) {
@@ -247,6 +248,9 @@ void test_block_boundaries() {
             require(cache.ram_allocated_bytes() <= limit, "RAM allocation exceeded limit at block boundary");
             pos += n;
         }
+        require(cache.uses_disk() == (data.size() * sizeof(S) > limit),
+                "Configured RAM limit did not select the expected storage backend");
+        if (cache.uses_disk()) require(cache.ram_allocated_bytes() == 0, "RAM retained after spill");
         cache.seal();
         require(cache.format() == format, "PCM format changed");
         // Whole-track read, a long disk I/O, and random-position reads.
@@ -255,6 +259,27 @@ void test_block_boundaries() {
         check_slice(cache, data, boundary + 1, 17, abort);
         check_slice(cache, data, frames - 2, 11, abort);
     }
+}
+
+void test_ram_cache_limit_config() {
+    using namespace foo_reverser::pcm;
+    constexpr std::size_t mib = 1024u * 1024u;
+    require(default_ram_cache_mib == 64, "Default RAM setting changed");
+    require(cache_t<float>::default_ram_limit == 64 * mib, "Wrong default PCM RAM limit");
+    require(cache_t<double>::default_ram_limit == 64 * mib, "Wrong default PCM RAM limit");
+    require(max_ram_cache_mib == (sizeof(std::size_t) <= 4 ? 1024 : 4096), "Wrong architecture cap");
+    require(ram_cache_limit_bytes(0) == 0, "Disk-only setting must allocate no PCM RAM");
+    require(ram_cache_limit_bytes(1) == mib, "Wrong MiB conversion");
+    require(ram_cache_limit_bytes(64) == 64 * mib, "Wrong default MiB conversion");
+    require(ram_cache_limit_bytes(-1) == 0, "Negative RAM setting not clamped");
+    require(ram_cache_limit_bytes((std::numeric_limits<std::int64_t>::min)()) == 0,
+            "Minimum integer RAM setting not clamped");
+    const auto maximum_bytes = static_cast<std::uint64_t>(max_ram_cache_mib) * mib;
+    require(ram_cache_limit_bytes(max_ram_cache_mib) == maximum_bytes, "Maximum RAM limit overflowed");
+    require(ram_cache_limit_bytes(max_ram_cache_mib + 1) == maximum_bytes, "RAM setting above cap not clamped");
+    require(ram_cache_limit_bytes((std::numeric_limits<std::int64_t>::max)()) == maximum_bytes,
+            "Maximum integer RAM setting not clamped before conversion");
+    std::cout << "RAM cache setting tests passed (default, MiB conversion, bounds, overflow)\n";
 }
 
 template <typename S>
@@ -381,6 +406,7 @@ void run(const char* type) {
 } // namespace
 
 void run_pcm_cache_tests() {
+    test_ram_cache_limit_config();
     run<float>("float32");
     run<double>("float64");
 }

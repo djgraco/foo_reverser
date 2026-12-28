@@ -30,6 +30,8 @@ Open **Preferences > Tools > Reverse Player**.
 - **Dedicated playlist name** — specifies the name of the dedicated playlist.
 - **Reverse track order** — also reverses the order of the selected tracks.
 
+Under **Preferences > Advanced > Tools > Reverse Player**, set **Maximum RAM cache size (MiB)** per decoding instance. The default is 64 MiB; 0 uses temporary disk storage only.
+
 ## Keyboard shortcuts
 
 Keyboard shortcuts for Reverse, Reverse in place and Play reverse can be assigned in **Preferences > Keyboard Shortcuts**.

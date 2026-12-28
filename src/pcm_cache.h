@@ -17,6 +17,16 @@
 
 namespace foo_reverser::pcm {
 
+inline constexpr std::size_t bytes_per_mib = 1024u * 1024u;
+inline constexpr std::int64_t default_ram_cache_mib = 64;
+// Keep the maximum representable in size_t, with a lower cap for x86.
+inline constexpr std::int64_t max_ram_cache_mib = sizeof(std::size_t) <= 4 ? 1024 : 4096;
+static_assert(max_ram_cache_mib <= (std::numeric_limits<std::size_t>::max)() / bytes_per_mib);
+
+constexpr std::size_t ram_cache_limit_bytes(std::int64_t mib) noexcept {
+    return static_cast<std::size_t>(std::clamp<std::int64_t>(mib, 0, max_ram_cache_mib)) * bytes_per_mib;
+}
+
 struct pcm_format {
     std::uint32_t sample_rate;
     std::uint32_t channels;
@@ -45,7 +55,7 @@ class hybrid_pcm_cache {
 public:
     using file_ptr = std::unique_ptr<temporary_pcm_file<Abort>>;
     using file_factory = std::function<file_ptr(Abort&)>;
-    static constexpr std::size_t default_ram_limit = 64u * 1024u * 1024u;
+    static constexpr std::size_t default_ram_limit = ram_cache_limit_bytes(default_ram_cache_mib);
 
     hybrid_pcm_cache(pcm_format format, file_factory factory,
                      std::size_t ram_limit = default_ram_limit)

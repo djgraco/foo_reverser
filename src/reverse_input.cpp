@@ -4,9 +4,22 @@
 
 #include <foobar2000/SDK/input_impl.h>
 #include <foobar2000/SDK/file_info_impl.h>
+#include <foobar2000/SDK/advconfig_impl.h>
 
 namespace foo_reverser {
 namespace {
+
+constexpr GUID ram_cache_branch_guid = {
+    0xaf44f350, 0xd8c2, 0x4ff1, {0x91, 0xe2, 0xc9, 0x6b, 0x32, 0xd0, 0x65, 0xb1}};
+constexpr GUID ram_cache_limit_guid = {
+    0x32e68321, 0xc655, 0x489f, {0xbb, 0x63, 0xf1, 0x09, 0xbe, 0xc3, 0x20, 0xd0}};
+
+advconfig_branch_factory cache_preferences_branch(
+    "Reverse Player", ram_cache_branch_guid, advconfig_branch::guid_branch_tools, 0);
+advconfig_signed_integer_factory ram_cache_limit_mib(
+    "Maximum RAM cache size (MiB)", "foo_reverser.ram_cache_limit_mib",
+    ram_cache_limit_guid, ram_cache_branch_guid, 0,
+    pcm::default_ram_cache_mib, 0, pcm::max_ram_cache_mib);
 
 // We only claim our own scheme. Keep source decoder selection under
 // foobar2000's input manager (including user-configured priorities).
@@ -35,7 +48,7 @@ public:
     }
 
     static bool g_is_our_content_type(const char*) { return false; }
-    static const char* g_get_name() { return "Reverse Player (foo_reverser)"; }
+    static const char* g_get_name() { return "Reverse Player"; }
     static GUID g_get_guid() {
         return {0x19acd319, 0x7fd8, 0x4326, {0x99, 0x11, 0xd1, 0xb3, 0xe0, 0x8d, 0x13, 0xac}};
     }
@@ -138,14 +151,17 @@ public:
         // relevant caller flags but do not request real-time source playback.
         constexpr unsigned forwarded = input_flag_testing_integrity |
             input_flag_no_postproc | input_flag_canonical_decode;
+        // Snapshot the preference once per decode, including worker-thread
+        // decodes. The SDK's configStore permits reads at any time.
+        const auto ram_limit = pcm::ram_cache_limit_bytes(ram_cache_limit_mib.get());
         decoder_->initialize(subsong, input_flag_simpledecode | (flags & forwarded), abort);
         try {
             stream_.prepare(
                 [this](audio_chunk& chunk, abort_callback& a) {
                     return decoder_->run(chunk, a);
                 },
-                [](const audio_chunk& chunk) {
-                    return std::make_unique<sdk_pcm_cache>(chunk.get_spec());
+                [ram_limit](const audio_chunk& chunk) {
+                    return std::make_unique<sdk_pcm_cache>(chunk.get_spec(), ram_limit);
                 }, abort);
         } catch (const reverse_stream_error& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());

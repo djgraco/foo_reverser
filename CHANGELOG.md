@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.01
+
+- Added a configurable maximum RAM cache size in Advanced Preferences (64 MiB by default; 0 uses disk storage only).
+- Simplified the decoder display name to Reverse Player, preserving its identity and existing settings.
+
 ## 1.0
 
 First public release.

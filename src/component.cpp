@@ -3,7 +3,7 @@
 
 DECLARE_COMPONENT_VERSION(
     "Reverse Player",
-    "1.0",
+    "1.01",
     "Author: DJ Graco\n\n"
     "Play and convert audio in reverse without modifying the original files. "
     "Create reversed playlists, reverse tracks in place, or play a track in reverse instantly.\n\n"
