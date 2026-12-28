@@ -1,0 +1,8 @@
+/sdk/
+/build/
+/dist/
+/.sdk-download/
+/.vs/
+*.user
+*.suo
+*.VC.db
