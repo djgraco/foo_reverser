@@ -33,9 +33,10 @@
       <Optimization>MaxSpeed</Optimization>
       <FloatingPointModel>Precise</FloatingPointModel>
       <WarningLevel>Level4</WarningLevel>
-      <PreprocessorDefinitions>NDEBUG;_WINDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_WINDLL;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\sdk;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <Link>
@@ -46,7 +47,13 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
     </Link>
   </ItemDefinitionGroup>
-  <ItemGroup><ClCompile Include="src\component.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\component.cpp" />
+    <ClCompile Include="src\sdk_pcm_cache.cpp" />
+    <ClInclude Include="src\reverse_pcm.h" />
+    <ClInclude Include="src\pcm_cache.h" />
+    <ClInclude Include="src\sdk_pcm_cache.h" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="sdk\pfc\pfc.vcxproj">
       <Project>{EBFFFB4E-261D-44D3-B89C-957B31A0BF9C}</Project>

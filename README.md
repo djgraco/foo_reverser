@@ -2,7 +2,7 @@
 
 An independent foobar2000 component by DJ Graco for playing and converting audio in reverse.
 
-**Development status:** the standalone PCM frame reversal and hybrid RAM/disk cache cores and their tests are implemented. The cache defaults to 64 MiB of allocated PCM blocks per instance and uses a temporary-file backend when necessary; the foobar2000 SDK file adapter is still pending. The DLL still only registers the component name and version; reverse decoding is not connected yet.
+**Development status:** the standalone PCM frame reversal and hybrid RAM/disk cache cores and their tests are implemented. The cache defaults to 64 MiB of allocated PCM blocks per instance and now has an SDK adapter for lazy disk spill using the foobar2000 temporary-file service. The PCM chunk bridge preserves native SDK precision (float32 on x86, float64 on x64), sample rate and channel layout. The DLL still only registers the component name and version; the input decoder and context menu are not connected yet. The SDK adapter requires testing inside foobar2000.
 
 ## Build
 
