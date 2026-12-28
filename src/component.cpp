@@ -3,9 +3,10 @@
 
 DECLARE_COMPONENT_VERSION(
     "Reverse Player",
-    "0.0.1 alpha 1",
-    "Reverse Player (foo_reverser)\n"
-    "Author: DJ Graco\n"
-    "Independent foobar2000 component. Experimental reverse decoder and Utilities context menu. Not yet tested inside foobar2000.");
+    "1.0",
+    "Author: DJ Graco\n\n"
+    "Play and convert audio in reverse without modifying the original files. "
+    "Create reversed playlists, reverse tracks in place, or play a track in reverse instantly.\n\n"
+    "https://github.com/djgraco/foo_reverser");
 
 VALIDATE_COMPONENT_FILENAME("foo_reverser.dll");

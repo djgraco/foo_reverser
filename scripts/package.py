@@ -1,6 +1,7 @@
 """Validate the built DLL architectures and create a multi-architecture package."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import re
 import struct
@@ -44,13 +45,31 @@ def main() -> None:
     ]
     for path, machine, _ in dlls:
         verify_machine(path, machine)
+    notices = [ROOT / name for name in (
+        "LICENSE", "LICENSE-EXCEPTION.txt", "THIRD_PARTY_NOTICES.txt"
+    )]
+    repository = "https://github.com/djgraco/foo_reverser"
+    revision = args.release_tag or os.environ.get("GITHUB_SHA", "")
+    if args.release_tag is None and not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
+        revision = ""
+    source_url = f"{repository}/tree/{revision}" if revision else repository
+    source_notice = (
+        "Reverse Player (foo_reverser)\n"
+        "Corresponding source code and build instructions:\n"
+        f"{source_url}\n"
+        "See LICENSE and LICENSE-EXCEPTION.txt for the license terms.\n"
+    )
     DIST.mkdir(exist_ok=True)
     package = DIST / filename
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path, _, name in dlls:
             zf.write(path, name)
+        for path in notices:
+            zf.write(path, path.name)
+        zf.writestr("SOURCE.txt", source_notice)
+    expected_names = [entry[2] for entry in dlls] + [path.name for path in notices] + ["SOURCE.txt"]
     with zipfile.ZipFile(package) as zf:
-        if zf.testzip() is not None or zf.namelist() != [entry[2] for entry in dlls]:
+        if zf.testzip() is not None or zf.namelist() != expected_names:
             raise RuntimeError("Package integrity check failed")
     checksum = hashlib.sha256(package.read_bytes()).hexdigest()
     (DIST / f"{package.name}.sha256").write_text(

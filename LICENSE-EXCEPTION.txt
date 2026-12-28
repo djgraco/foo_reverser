@@ -1,0 +1,27 @@
+Reverse Player (foo_reverser)
+Copyright (C) 2026 DJ Graco
+
+The original Reverse Player source code and build scripts in this repository
+are licensed under the GNU General Public License, version 3 only, as set out
+in LICENSE, with the following additional permission under section 7.
+
+As a special exception, the copyright holders of Reverse Player give you
+permission to compile and link this program with the foobar2000 SDK and its
+libraries, and to load, link and use the resulting component with foobar2000.
+You may distribute the resulting component, separately or in combination with
+foobar2000 insofar as its own licensing terms permit, without requiring
+foobar2000 itself or the SDK to be licensed under the GNU GPL or requiring the
+source code of foobar2000 itself to be made available under the GNU GPL.
+
+You must comply with the GNU GPL version 3 for the Reverse Player code and
+for any other GPL-covered code included in the component. This permission
+applies only to linking and interoperability with foobar2000 and its SDK;
+it does not grant permission to combine Reverse Player with other nonfree
+software. The foobar2000 SDK and its libraries retain their own licenses.
+See THIRD_PARTY_NOTICES.txt.
+
+If you modify Reverse Player, you may extend this exception to your modified
+version, but you are not obligated to do so. If you do not wish to do so,
+remove this exception from your version.
+
+Source code: https://github.com/djgraco/foo_reverser

@@ -1,0 +1,14 @@
+# Changelog
+
+## 1.0
+
+First public release.
+
+- Reverse playback and conversion of local audio files.
+- Sample-accurate seeking in reversed audio and hybrid memory/disk caching.
+- Reverse to a new or reusable dedicated playlist, or reverse selected tracks in place with Undo support.
+- Instant Play reverse command that preserves the playback queue and playlist contents.
+- Configurable playlist destination, dedicated playlist name, and track order.
+- Original metadata, sample rate, and channel layout retained; source files are never modified.
+- Native preferences, keyboard shortcuts, dark mode and NVDA accessibility.
+- Windows x86 and x64 builds.
