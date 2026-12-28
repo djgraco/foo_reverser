@@ -29,6 +29,11 @@ $msbuild = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Mic
 if (-not $msbuild) { throw 'Visual Studio 2022 with C++ tools and MSBuild was not found.' }
 
 foreach ($platform in @('Win32', 'x64')) {
+    & $msbuild 'tests/reverse_pcm_tests.vcxproj' /m /t:Build /p:Configuration=Release "/p:Platform=$platform" /verbosity:minimal
+    if ($LASTEXITCODE -ne 0) { throw "PCM tests failed to compile for $platform." }
+    & (Join-Path (Get-Location) "build/tests/$platform/Release/reverse_pcm_tests.exe")
+    if ($LASTEXITCODE -ne 0) { throw "PCM tests failed for $platform." }
+
     & $msbuild 'foo_reverser.vcxproj' /m /t:Build /p:Configuration=Release "/p:Platform=$platform" /verbosity:minimal
     if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $platform." }
 }
