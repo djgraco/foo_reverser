@@ -328,27 +328,52 @@ void play_reverse_track(playlist_manager& playlists, const metadb_handle_ptr& so
     if (!source) {
         throw std::invalid_argument("Play reverse requires a selected track or a focused selected track");
     }
+    static bool preparing = false;
+    if (preparing) throw std::runtime_error("Play reverse is already preparing playback");
+    struct preparation_guard {
+        bool& active;
+        explicit preparation_guard(bool& flag) : active(flag) { active = true; }
+        ~preparation_guard() { active = false; }
+    } guard(preparing);
     const auto location = toggle_reverse_location(source->get_path(), source->get_subsong_index());
     auto target = metadb::get()->handle_create(location.path.c_str(), location.subsong);
     if (!target) throw std::runtime_error("Could not create a Reverse Player track");
     auto playback = playback_control::get();
 
-    // queue_add_item() takes a handle without an associated playlist slot.
-    // The test build deliberately declines a nonempty queue. Its contents
-    // must not be discarded or reordered to achieve immediate playback.
-    start_one_shot_reverse(
+    // Keep playlist-backed entries backed by their exact original rows.
+    // Standalone handles must remain standalone (including the virtual target).
+    const t_playback_queue_item temporary{target, SIZE_MAX, SIZE_MAX};
+    const auto can_add = [&](const t_playback_queue_item& entry) {
+        if (!entry.m_handle) return false;
+        if (entry.m_playlist == SIZE_MAX && entry.m_item == SIZE_MAX) return true;
+        if (entry.m_playlist >= playlists.get_playlist_count() ||
+            entry.m_item >= playlists.playlist_get_item_count(entry.m_playlist)) return false;
+        metadb_handle_ptr handle;
+        return playlists.playlist_get_item_handle(handle, entry.m_playlist, entry.m_item) &&
+            handle == entry.m_handle;
+    };
+    start_one_shot_reverse(temporary,
         [&] {
             pfc::list_t<t_playback_queue_item> queue;
             playlists.queue_get_contents(queue);
-            if (queue.get_count() == 0) return one_shot_queue_state::empty;
-            if (queue.get_count() == 1 && queue[0].m_handle == target) {
-                return one_shot_queue_state::target_only;
+            std::vector<t_playback_queue_item> result;
+            result.reserve(queue.get_count());
+            for (std::size_t i = 0; i < queue.get_count(); ++i) {
+                auto entry = queue[i];
+                // No playlist means no meaningful row index. Normalize the
+                // unused field instead of relying on its core-specific value.
+                if (entry.m_playlist == SIZE_MAX) entry.m_item = SIZE_MAX;
+                result.push_back(entry);
             }
-            return one_shot_queue_state::other;
+            return result;
         },
-        [&] { playlists.queue_add_item(target); },
-        [&] { playback->start(playback_control::track_command_next, false); },
-        [&] { playlists.queue_remove_mask(pfc::bit_array_one(0)); });
+        can_add,
+        [&](const t_playback_queue_item& entry) {
+            if (entry.m_playlist == SIZE_MAX) playlists.queue_add_item(entry.m_handle);
+            else playlists.queue_add_item_playlist(entry.m_playlist, entry.m_item);
+        },
+        [&](std::size_t index) { playlists.queue_remove_mask(pfc::bit_array_one(index)); },
+        [&] { playback->start(playback_control::track_command_next, false); });
 }
 
 class play_reverse_mainmenu : public mainmenu_commands {

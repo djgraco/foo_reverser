@@ -83,96 +83,164 @@ void test_one_shot_playback() {
     require(!playback_selection_index({1, 4, 8}, (std::numeric_limits<std::size_t>::max)()),
             "Missing focus chose an arbitrary track");
 
+    struct queue_entry {
+        int handle, playlist, row;
+        bool operator==(const queue_entry&) const = default;
+    };
+    const queue_entry target{123, -1, -1};
     struct queue_fixture {
-        std::vector<int> items;
+        queue_entry target;
+        std::vector<queue_entry> items, original;
+        std::size_t capacity = 256;
         unsigned adds = 0, starts = 0, removes = 0;
-        bool add_before_throw = false;
-        bool add_refused = false;
-        bool start_throws = false;
-        bool consume_before_throw = false;
-        bool remove_refused = false;
-        bool external_addition = false;
-        static constexpr int target_value() { return 123; }
+        unsigned fail_add = 0, fail_remove = 0, external_add = 0;
+        bool after_mutation = false, persistent_failure = false;
+        bool start_throws = false, consume_before_throw = false, async_start = false;
+        bool invalid_requeue = false;
 
-        one_shot_queue_state inspect() const {
-            if (items.empty()) return one_shot_queue_state::empty;
-            if (items.size() == 1 && items.front() == target_value()) return one_shot_queue_state::target_only;
-            return one_shot_queue_state::other;
+        explicit queue_fixture(queue_entry t, std::vector<queue_entry> entries = {})
+            : target(t), items(entries), original(std::move(entries)) {}
+        static bool failed(unsigned nth, unsigned count, bool persistent) {
+            return nth != 0 && (nth == count || (persistent && count > nth));
         }
-        void add() {
+        bool can_add(const queue_entry& entry) const {
+            return !invalid_requeue || entry.handle != 9;
+        }
+        void add(const queue_entry& entry) {
             ++adds;
-            if (!add_refused) items.push_back(target_value());
-            if (external_addition) items.push_back(987);
-            if (add_before_throw) throw std::runtime_error("SDK add threw after insertion");
+            const bool fail = failed(fail_add, adds, persistent_failure);
+            if (fail && !after_mutation) throw std::runtime_error("SDK add threw");
+            if (items.size() < capacity) items.push_back(entry);
+            if (external_add == adds) items.push_back({987, -1, -1});
+            if (fail) throw std::runtime_error("SDK add threw after insertion");
+        }
+        void remove(std::size_t row) {
+            ++removes;
+            const bool fail = failed(fail_remove, removes, persistent_failure);
+            if (fail && !after_mutation) throw std::runtime_error("SDK remove threw");
+            require(row < items.size(), "Invalid simulated queue removal");
+            items.erase(items.begin() + static_cast<std::ptrdiff_t>(row));
+            if (fail) throw std::runtime_error("SDK remove threw after removal");
         }
         void start() {
             ++starts;
-            if (items.size() != 1 || items.front() != target_value()) {
-                throw std::runtime_error("Playback started without the exact one-shot item");
-            }
-            if (!start_throws || consume_before_throw) items.erase(items.begin());
+            auto expected = original;
+            expected.insert(expected.begin(), target);
+            require(items == expected, "Playback started without the exact preserved queue");
+            if (!async_start && (!start_throws || consume_before_throw)) items.erase(items.begin());
             if (start_throws) throw std::runtime_error("SDK start threw");
         }
-        void remove() {
-            ++removes;
-            if (!remove_refused) items.erase(items.begin());
-        }
         void play() {
-            start_one_shot_reverse([&] { return inspect(); }, [&] { add(); },
-                [&] { start(); }, [&] { remove(); });
+            start_one_shot_reverse(target, [&] { return items; },
+                [&](const queue_entry& entry) { return can_add(entry); },
+                [&](const queue_entry& entry) { add(entry); },
+                [&](std::size_t row) { remove(row); }, [&] { start(); });
         }
     };
 
-    queue_fixture good;
+    queue_fixture good(target);
     good.play();
     require(good.items.empty() && good.adds == 1 && good.starts == 1 && good.removes == 0,
-            "One-shot did not queue and start exactly once");
+            "Empty-queue one-shot did not queue and start exactly once");
 
-    for (const std::vector<int>& existing : {std::vector<int>{7, 9, 7}, std::vector<int>{123}}) {
-        queue_fixture busy;
-        busy.items = existing;
-        expect_throw<std::runtime_error>([&] { busy.play(); }, "Nonempty queue was accepted");
-        require(busy.items == existing && busy.adds == 0 && busy.starts == 0 && busy.removes == 0,
-                "Nonempty queue changed, including an already queued same target");
+    // Duplicates, same handle on different rows/playlists, standalone files,
+    // and an already queued entry identical to the new temporary target.
+    const std::vector<queue_entry> mixed{
+        {7, 0, 3}, {9, -1, -1}, {7, 1, 2}, {7, 0, 3}, target, {7, 0, 4}
+    };
+    for (const auto& existing : {mixed, std::vector<queue_entry>{target}}) {
+        queue_fixture busy(target, existing);
+        busy.play();
+        require(busy.items == existing && busy.starts == 1,
+                "Existing queue order, identity or duplicates were lost");
+        queue_fixture delayed(target, existing);
+        delayed.async_start = true;
+        delayed.play();
+        auto expected = existing;
+        expected.insert(expected.begin(), target);
+        require(delayed.items == expected, "Asynchronous start lost its pending target or existing queue");
     }
 
-    queue_fixture refused;
-    refused.add_refused = true;
-    expect_throw<std::runtime_error>([&] { refused.play(); }, "Silently refused add was accepted");
-    require(refused.items.empty() && refused.adds == 1 && refused.starts == 0 && refused.removes == 0,
-            "Playback started after a refused add");
+    queue_fixture invalid(target, mixed);
+    invalid.invalid_requeue = true;
+    expect_throw<std::runtime_error>([&] { invalid.play(); }, "Unverified queue was accepted");
+    require(invalid.items == mixed && invalid.adds == 0 && invalid.removes == 0 && invalid.starts == 0,
+            "Unverified queue was modified");
 
-    queue_fixture add_failure;
-    add_failure.add_before_throw = true;
-    expect_throw<std::runtime_error>([&] { add_failure.play(); }, "Add exception ignored");
-    require(add_failure.items.empty() && add_failure.starts == 0 && add_failure.removes == 1,
-            "Add exception left its temporary item");
+    // Probe the actual capacity rather than assuming a hardcoded SDK limit.
+    for (std::size_t count : {std::size_t{0}, std::size_t{1}, std::size_t{127}, std::size_t{254},
+                              std::size_t{255}, std::size_t{256}}) {
+        std::vector<queue_entry> entries;
+        for (std::size_t i = 0; i < count; ++i) entries.push_back({static_cast<int>(i), 0, static_cast<int>(i)});
+        queue_fixture near_full(target, entries);
+        if (count < 255) {
+            near_full.play();
+            require(near_full.starts == 1, "Queue with spare rotation space refused");
+        } else {
+            expect_throw<std::runtime_error>([&] { near_full.play(); }, "Queue without spare space was accepted");
+            require(near_full.starts == 0, "Playback started without safe rotation space");
+        }
+        require(near_full.items == entries, "Capacity handling lost or reordered queue entries");
+    }
 
-    queue_fixture start_failure;
-    start_failure.start_throws = true;
-    expect_throw<std::runtime_error>([&] { start_failure.play(); }, "Start exception ignored");
-    require(start_failure.items.empty() && start_failure.starts == 1 && start_failure.removes == 1,
-            "Start exception left its temporary item");
+    // Each mutation can throw either before or after changing the queue.
+    // A one-time failure must restore the exact original order and identity.
+    for (const bool after : {false, true}) {
+        for (unsigned nth = 1; nth <= mixed.size() + 1; ++nth) {
+            queue_fixture fault(target, mixed);
+            fault.fail_add = nth;
+            fault.after_mutation = after;
+            expect_throw<std::runtime_error>([&] { fault.play(); }, "Add exception ignored");
+            require(fault.items == mixed && fault.starts == 0, "Add exception did not restore original queue");
+        }
+        for (unsigned nth = 1; nth <= mixed.size(); ++nth) {
+            queue_fixture fault(target, mixed);
+            fault.fail_remove = nth;
+            fault.after_mutation = after;
+            expect_throw<std::runtime_error>([&] { fault.play(); }, "Remove exception ignored");
+            require(fault.items == mixed && fault.starts == 0, "Remove exception did not restore original queue");
+        }
+    }
+    for (const bool consumed : {false, true}) {
+        queue_fixture fault(target, mixed);
+        fault.start_throws = true;
+        fault.consume_before_throw = consumed;
+        expect_throw<std::runtime_error>([&] { fault.play(); }, "Start exception ignored");
+        require(fault.items == mixed && fault.starts == 1,
+                "Start exception lost or reordered the original queue");
+    }
+    queue_fixture changed(target, mixed);
+    changed.external_add = 1;
+    expect_throw<std::runtime_error>([&] { changed.play(); }, "External queue change was accepted");
+    auto with_external = mixed;
+    with_external.push_back(target);
+    with_external.push_back({987, -1, -1});
+    require(changed.items == with_external && changed.starts == 0 && changed.removes == 0,
+            "An ambiguous queue was modified further");
 
-    queue_fixture consumed_failure;
-    consumed_failure.start_throws = true;
-    consumed_failure.consume_before_throw = true;
-    expect_throw<std::runtime_error>([&] { consumed_failure.play(); }, "Post-consumption exception ignored");
-    require(consumed_failure.items.empty() && consumed_failure.removes == 0,
-            "Cleanup attempted removal after the core consumed the item");
+    // A persistent failure after one successful rotation can prevent exact
+    // order recovery, but must not discard an original entry. Warn instead.
+    queue_fixture persistent(target, mixed);
+    persistent.fail_add = 3;
+    persistent.persistent_failure = true;
+    bool warned = false;
+    try { persistent.play(); } catch (const std::runtime_error& e) {
+        warned = std::string_view(e.what()).find("could not be fully restored") != std::string_view::npos;
+    }
+    auto rotated = mixed;
+    std::rotate(rotated.begin(), rotated.begin() + 1, rotated.end());
+    require(warned && persistent.items == rotated && persistent.starts == 0,
+            "Persistent failure was hidden or discarded an original entry");
 
-    queue_fixture changed;
-    changed.external_addition = true;
-    expect_throw<std::runtime_error>([&] { changed.play(); }, "Changed queue was accepted");
-    require(changed.items == std::vector<int>{123, 987} && changed.starts == 0 && changed.removes == 0,
-            "Cleanup removed unrelated or ambiguous queue entries");
-
-    queue_fixture failed_cleanup;
-    failed_cleanup.start_throws = true;
-    failed_cleanup.remove_refused = true;
-    expect_throw<std::runtime_error>([&] { failed_cleanup.play(); }, "Cleanup refusal was hidden");
-    require(failed_cleanup.items == std::vector<int>{123} && failed_cleanup.removes == 1,
-            "Cleanup refusal was not handled conservatively");
+    queue_fixture refused_cleanup(target, mixed);
+    refused_cleanup.fail_remove = 1;
+    refused_cleanup.persistent_failure = true;
+    expect_throw<std::runtime_error>([&] { refused_cleanup.play(); }, "Cleanup failure was hidden");
+    auto with_copy = mixed;
+    with_copy.push_back(target);
+    with_copy.push_back(mixed.front());
+    require(refused_cleanup.items == with_copy && refused_cleanup.starts == 0,
+            "Failed cleanup discarded original or ambiguous entries");
 }
 
 void test_replace_selection() {
@@ -702,5 +770,5 @@ void run_reverse_stream_tests() {
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection/queue guards, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection, queue preservation/rollback, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }
