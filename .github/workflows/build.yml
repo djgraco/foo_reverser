@@ -9,7 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  sanitizers:
+    name: Check memory safety
+    uses: ./.github/workflows/sanitizers.yml
+
   build:
+    needs: sanitizers
     name: Build x86 and x64
     runs-on: windows-2022
     timeout-minutes: 30

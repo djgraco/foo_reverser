@@ -42,7 +42,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="reverse_pcm_tests.cpp" />
+    <ClCompile Include="pcm_cache_tests.cpp" />
     <ClInclude Include="..\src\reverse_pcm.h" />
+    <ClInclude Include="..\src\pcm_cache.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

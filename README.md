@@ -2,14 +2,15 @@
 
 An independent foobar2000 component by DJ Graco for playing and converting audio in reverse.
 
-**Development status:** the standalone PCM frame reversal core and its tests are implemented. The DLL still only registers the component name and version; reverse decoding is not connected yet.
+**Development status:** the standalone PCM frame reversal and hybrid RAM/disk cache cores and their tests are implemented. The cache defaults to 64 MiB of allocated PCM blocks per instance and uses a temporary-file backend when necessary; the foobar2000 SDK file adapter is still pending. The DLL still only registers the component name and version; reverse decoding is not connected yet.
 
 ## Build
 
 - foobar2000 SDK 2026-12-03 (downloaded from the official site, verified against the pinned SHA-256).
 - Visual Studio 2022 / MSVC v143, C++20, Windows 10 SDK.
 - Windows x86 (Win32) and x64.
-- The build compiles and runs the standalone PCM tests for both architectures before building the DLL.
+- The build compiles and runs the standalone PCM and cache tests for both architectures before building the DLL.
+- GitHub Actions first runs the portable core tests on Linux with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. Both Build and Release require these checks to pass. The Windows builds then run their native MSVC tests. This does not yet test the DLL inside foobar2000.
 - Run the **Build** workflow from the Actions tab, or push a change to the repository. Pull requests also build.
 - Download the `foo_reverser-component` artifact from a successful run. It contains a single `foo_reverser.fb2k-component` package for both architectures and its SHA-256.
 

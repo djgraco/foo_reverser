@@ -1,0 +1,39 @@
+name: Sanitizers
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    name: ASan, LSan and UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Compile core tests with sanitizers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/sanitizers
+          g++ --version
+          g++ -std=c++20 -O1 -g -Wall -Wextra -Wpedantic -Werror \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -fno-omit-frame-pointer -fno-pie -no-pie \
+            tests/reverse_pcm_tests.cpp tests/pcm_cache_tests.cpp \
+            -o build/sanitizers/reverse_pcm_tests
+
+      - name: Run core tests with leak detection enabled
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          LSAN_OPTIONS: exitcode=23
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ./build/sanitizers/reverse_pcm_tests

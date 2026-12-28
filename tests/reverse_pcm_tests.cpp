@@ -143,10 +143,13 @@ void run_tests(const char* type_name) {
 
 } // namespace
 
+void run_pcm_cache_tests();
+
 int main() {
     try {
         run_tests<float>("float32");
         run_tests<double>("float64");
+        run_pcm_cache_tests();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "PCM reversal test failed: " << e.what() << '\n';
