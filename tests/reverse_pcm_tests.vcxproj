@@ -43,8 +43,11 @@
   <ItemGroup>
     <ClCompile Include="reverse_pcm_tests.cpp" />
     <ClCompile Include="pcm_cache_tests.cpp" />
+    <ClCompile Include="reverse_stream_tests.cpp" />
     <ClInclude Include="..\src\reverse_pcm.h" />
     <ClInclude Include="..\src\pcm_cache.h" />
+    <ClInclude Include="..\src\reverse_path.h" />
+    <ClInclude Include="..\src\reverse_stream.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -27,7 +27,7 @@ jobs:
           g++ -std=c++20 -O1 -g -Wall -Wextra -Wpedantic -Werror \
             -fsanitize=address,undefined -fno-sanitize-recover=all \
             -fno-omit-frame-pointer -fno-pie -no-pie \
-            tests/reverse_pcm_tests.cpp tests/pcm_cache_tests.cpp \
+            tests/reverse_pcm_tests.cpp tests/pcm_cache_tests.cpp tests/reverse_stream_tests.cpp \
             -o build/sanitizers/reverse_pcm_tests
 
       - name: Run core tests with leak detection enabled

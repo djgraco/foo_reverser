@@ -50,9 +50,12 @@
   <ItemGroup>
     <ClCompile Include="src\component.cpp" />
     <ClCompile Include="src\sdk_pcm_cache.cpp" />
+    <ClCompile Include="src\reverse_input.cpp" />
     <ClInclude Include="src\reverse_pcm.h" />
     <ClInclude Include="src\pcm_cache.h" />
     <ClInclude Include="src\sdk_pcm_cache.h" />
+    <ClInclude Include="src\reverse_path.h" />
+    <ClInclude Include="src\reverse_stream.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="sdk\pfc\pfc.vcxproj">

@@ -1,0 +1,91 @@
+#pragma once
+
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace foo_reverser {
+
+inline constexpr std::string_view reverse_scheme = "reverser://";
+inline constexpr std::string_view local_file_scheme = "file://";
+
+inline bool is_reverse_path(std::string_view path) noexcept {
+    return path.starts_with(reverse_scheme);
+}
+
+// Initially accept canonical drive-rooted Windows file paths, including the
+// extended-length drive form. UNC paths, URLs, other virtual schemes, relative
+// paths and nested reverser paths are deliberately excluded.
+inline bool is_local_source_path(std::string_view path) noexcept {
+    if (!path.starts_with(local_file_scheme) ||
+        path.find('\0') != std::string_view::npos) {
+        return false;
+    }
+    auto name = path.substr(local_file_scheme.size());
+    if (name.starts_with(R"(\\?\)")) {
+        name.remove_prefix(4);
+    }
+    if (name.size() <= 3) {
+        return false;
+    }
+    const auto drive = name[0];
+    const bool is_letter = (drive >= 'a' && drive <= 'z') ||
+                           (drive >= 'A' && drive <= 'Z');
+    return is_letter && name[1] == ':' &&
+           (name[2] == '\\' || name[2] == '/');
+}
+
+// Hex-encode the exact UTF-8 bytes of the canonical source path. The virtual
+// URL has no source extension, nested separators, spaces or ambiguous escapes.
+// Subsong IDs are carried separately by foobar2000's playable_location.
+inline std::string make_reverse_path(std::string_view source) {
+    if (!is_local_source_path(source)) {
+        throw std::invalid_argument("Reverse Player requires a local file path");
+    }
+
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string result{reverse_scheme};
+    if (source.size() > (result.max_size() - result.size()) / 2) {
+        throw std::length_error("Reverse Player path is too long");
+    }
+    result.reserve(result.size() + source.size() * 2);
+    for (char c : source) {
+        const auto byte = static_cast<unsigned char>(c);
+        result.push_back(digits[byte >> 4]);
+        result.push_back(digits[byte & 15u]);
+    }
+    return result;
+}
+
+inline int hex_value(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+inline std::string get_source_path(std::string_view path) {
+    if (!is_reverse_path(path)) {
+        throw std::invalid_argument("Invalid Reverse Player path");
+    }
+    const auto encoded = path.substr(reverse_scheme.size());
+    if (encoded.empty() || encoded.size() % 2 != 0) {
+        throw std::invalid_argument("Invalid Reverse Player path");
+    }
+    std::string source;
+    source.reserve(encoded.size() / 2);
+    for (std::size_t i = 0; i < encoded.size(); i += 2) {
+        const auto high = hex_value(encoded[i]);
+        const auto low = hex_value(encoded[i + 1]);
+        if (high < 0 || low < 0) {
+            throw std::invalid_argument("Invalid Reverse Player path");
+        }
+        source.push_back(static_cast<char>(static_cast<unsigned char>((high << 4) | low)));
+    }
+    if (!is_local_source_path(source)) {
+        throw std::invalid_argument("Reverse Player requires a local file path");
+    }
+    return source;
+}
+
+} // namespace foo_reverser
