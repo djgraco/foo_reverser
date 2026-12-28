@@ -15,7 +15,7 @@ BEGIN
             "Button", BS_AUTORADIOBUTTON, 16, 34, 300, 13
     LTEXT "Dedicated &playlist name:", IDC_DEDICATED_NAME_LABEL, 16, 51, 300, 10, WS_GROUP
     EDITTEXT IDC_DEDICATED_NAME, 16, 63, 300, 14, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "Used when creating or recreating a dedicated playlist.", IDC_DEDICATED_NAME_HINT, 16, 81, 300, 10
+    LTEXT "Used when creating a dedicated playlist, including in-place fallback.", IDC_DEDICATED_NAME_HINT, 16, 81, 300, 10
     CONTROL "Reverse &track order", IDC_REVERSE_PLAYLIST_ORDER,
             "Button", BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 8, 109, 308, 14
 END

@@ -1,5 +1,6 @@
 #include "../src/reverse_path.h"
 #include "../src/reverse_preferences.h"
+#include "../src/reverse_playlist.h"
 #include "../src/reverse_stream.h"
 #include "../src/pcm_cache.h"
 
@@ -54,6 +55,175 @@ void test_playlist_destination_preferences() {
         require(playlist_destination_mode_from_config(invalid) == playlist_destination_mode::create_new,
                 "Unknown destination mode must fall back to create-new");
     }
+}
+
+void test_reverse_command_plan() {
+    require(static_cast<unsigned>(reverse_command::count) == 2, "Unexpected menu item count");
+    for (const auto mode : {playlist_destination_mode::create_new,
+                            playlist_destination_mode::append_dedicated}) {
+        const auto ordinary = plan_reverse_command(reverse_command::reverse, mode);
+        require(!ordinary.try_in_place && ordinary.insertion_destination == mode,
+                "Reverse did not respect its configured destination");
+        const auto in_place = plan_reverse_command(reverse_command::reverse_in_place, mode);
+        require(in_place.try_in_place &&
+                in_place.insertion_destination == playlist_destination_mode::append_dedicated,
+                "Reverse in place must be independent of the ordinary Reverse setting");
+    }
+}
+
+void test_replace_selection() {
+    // Includes both selected and unselected copies of the same handle,
+    // a different subsong, an already reversed track, and selection gaps.
+    const std::string source = "file://C:/album.flac";
+    const std::string other = "file://C:/other.wav";
+    const std::vector<reverse_location> original{
+        {source, 7}, {source, 7}, {other, 0}, {source, 18},
+        {source, 7}, {make_reverse_path(other), 0}, {source, 7}
+    };
+    const std::vector<std::size_t> selected{1, 3, 5, 6};
+    const auto same = [](const reverse_location& a, const reverse_location& b) {
+        return a.path == b.path && a.subsong == b.subsong;
+    };
+    const auto same_playlist = [&](const auto& a, const auto& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), same);
+    };
+    auto identify = [&](const auto& rows, const auto& positions, const auto& command_tracks) {
+        return match_playlist_selection(rows.size(), command_tracks.size(),
+            [&](auto&& visit) {
+                for (const auto position : positions) {
+                    // Simulate enumerating only selected items as the SDK does.
+                    if (!visit(position, rows.at(position))) break;
+                }
+            },
+            [&](std::size_t i, const auto& row) { return same(command_tracks[i], row); });
+    };
+    auto selection_of = [&](const auto& rows) {
+        std::vector<reverse_location> result;
+        for (const auto position : selected) result.push_back(rows[position]);
+        return result;
+    };
+    const auto command_tracks = selection_of(original);
+    const auto positions = identify(original, selected, command_tracks);
+    require(positions && *positions == selected, "Noncontiguous/duplicate selection not identified by position");
+
+    auto mismatched = command_tracks;
+    mismatched[1].subsong = 7;
+    require(!identify(original, selected, mismatched), "Subsong mismatch authorized replacement");
+    mismatched = command_tracks;
+    std::swap(mismatched[1], mismatched[2]);
+    require(!identify(original, selected, mismatched), "Mismatched command order authorized replacement");
+    mismatched = command_tracks;
+    mismatched.pop_back();
+    require(!identify(original, selected, mismatched), "Extra selected row not rejected");
+    mismatched = command_tracks;
+    mismatched.push_back(command_tracks[0]);
+    require(!identify(original, selected, mismatched), "Missing selected row not rejected");
+    require(!identify(original, selected, std::vector<reverse_location>{}), "Empty context authorized replacement");
+    require(!identify(original, std::vector<std::size_t>{1, 3, 5, 1}, command_tracks),
+            "Repeated or unordered position accepted");
+
+    for (const bool reverse_order : {false, true}) {
+        auto rows = original;
+        std::vector<reverse_location> undo_snapshot;
+        std::size_t backups = 0, replacements = 0, restores = 0;
+        auto backup = [&] { undo_snapshot = rows; ++backups; };
+        auto restore = [&] { rows = undo_snapshot; ++restores; return true; };
+        auto toggle = [&] {
+            auto current = selection_of(rows);
+            const auto match = identify(rows, selected, current);
+            require(match && *match == selected, "Selected rows changed before repeated toggle");
+            std::vector<reverse_location> targets;
+            for (std::size_t i = 0; i < current.size(); ++i) {
+                const auto& item = current[playlist_source_index(i, current.size(), reverse_order)];
+                targets.push_back(toggle_reverse_location(item.path, item.subsong));
+            }
+            replace_playlist_selection(*match,
+                [&](std::size_t i) { return same(current[i], targets[i]); }, backup,
+                [&](std::size_t position, std::size_t i) {
+                    require(position == selected[i], "Attempt to replace an unselected slot");
+                    rows[position] = targets[i]; ++replacements; return true;
+                }, [&](std::size_t position, std::size_t i) {
+                    return same(rows[position], current[i]);
+                }, restore);
+        };
+        toggle();
+        require(backups == 1 && replacements == selected.size() && restores == 0,
+                "Replacement did not create exactly one undo point");
+        require(rows.size() == original.size(), "Playlist length changed");
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto it = std::find(selected.begin(), selected.end(), i);
+            if (it == selected.end()) {
+                require(same(rows[i], original[i]), "Unselected duplicate or track changed");
+            } else {
+                const auto selection_index = static_cast<std::size_t>(it - selected.begin());
+                const auto& item = command_tracks[playlist_source_index(selection_index, selected.size(), reverse_order)];
+                require(same(rows[i], toggle_reverse_location(item.path, item.subsong)),
+                        "Selected position did not receive expected reversed item");
+            }
+        }
+        const auto once = rows;
+        toggle();
+        require(same_playlist(rows, original), "Double in-place reversal did not restore original selection");
+        require(backups == 2, "Repeated operation did not get its own undo point");
+        require(restore() && same_playlist(rows, once), "Undo snapshot failed to restore complete prior batch");
+    }
+
+    auto rows = original;
+    std::vector<reverse_location> snapshot;
+    std::size_t backups = 0, restores = 0, attempts = 0;
+    auto backup = [&] { snapshot = rows; ++backups; };
+    auto restore = [&] { rows = snapshot; ++restores; return true; };
+    const auto still_original = [&](std::size_t position, std::size_t) {
+        return same(rows[position], original[position]);
+    };
+    const auto never_unchanged = [](std::size_t) { return false; };
+    replace_playlist_selection(*positions, [](std::size_t) { return true; }, backup,
+        [&](std::size_t, std::size_t) { ++attempts; return true; }, still_original, restore);
+    require(backups == 0 && attempts == 0 && restores == 0, "No-op created a spurious undo point");
+
+    expect_throw<std::runtime_error>([&] {
+        replace_playlist_selection(*positions, never_unchanged, backup,
+            [&](std::size_t, std::size_t) { ++attempts; return false; }, still_original, restore);
+    }, "First replacement failure ignored");
+    require(backups == 1 && attempts == 1 && restores == 0 && same_playlist(rows, original),
+            "First failure attempted unwanted changes or restoration");
+
+    expect_throw<std::runtime_error>([&] {
+        replace_playlist_selection(*positions, never_unchanged, backup,
+            [&](std::size_t position, std::size_t i) {
+                ++attempts;
+                if (i == 1) return false;
+                const auto& item = rows[position];
+                rows[position] = toggle_reverse_location(item.path, item.subsong);
+                return true;
+            }, still_original, restore);
+    }, "Partial replacement failure ignored");
+    require(backups == 2 && attempts == 3 && restores == 1 && same_playlist(rows, original),
+            "Partial failure did not restore the full batch");
+
+    // A replacement may change its row before an SDK notification throws.
+    // Even the first call must then roll back, despite no successful return.
+    expect_throw<std::runtime_error>([&] {
+        replace_playlist_selection(*positions, never_unchanged, backup,
+            [&](std::size_t position, std::size_t) -> bool {
+                rows[position] = toggle_reverse_location(rows[position].path, rows[position].subsong);
+                throw std::runtime_error("SDK notification failed after replacement");
+            }, still_original, restore);
+    }, "First replacement exception ignored");
+    require(backups == 3 && restores == 2 && same_playlist(rows, original),
+            "Failure after changing the first row did not restore it");
+
+    expect_throw<std::runtime_error>([&] {
+        replace_playlist_selection(*positions, never_unchanged, backup,
+            [&](std::size_t position, std::size_t i) {
+                if (i == 1) throw std::runtime_error("SDK replacement failed");
+                rows[position] = toggle_reverse_location(rows[position].path, rows[position].subsong);
+                return true;
+            }, still_original, [&] { ++restores; return false; });
+    }, "Restore refusal ignored");
+    require(backups == 4 && restores == 3, "Unexpected failure did not attempt a rollback");
+    require(same(rows[0], original[0]) && same(rows[3], original[3]),
+            "Failed restore modified unrelated rows");
 }
 
 void test_paths() {
@@ -419,11 +589,13 @@ void test_stream_failures() {
 
 void run_reverse_stream_tests() {
     test_playlist_destination_preferences();
+    test_reverse_command_plan();
+    test_replace_selection();
     test_paths();
     test_source_title();
     test_toggle_locations();
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

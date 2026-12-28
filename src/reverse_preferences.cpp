@@ -93,14 +93,6 @@ public:
     }
 
 private:
-    void update_name_enabled() const {
-        if (window_ == nullptr) return;
-        const BOOL enabled = pending_destination_ == playlist_destination_mode::append_dedicated;
-        EnableWindow(GetDlgItem(window_, IDC_DEDICATED_NAME_LABEL), enabled);
-        EnableWindow(GetDlgItem(window_, IDC_DEDICATED_NAME), enabled);
-        EnableWindow(GetDlgItem(window_, IDC_DEDICATED_NAME_HINT), enabled);
-    }
-
     void update_controls() {
         if (window_ == nullptr) return;
         // Programmatic text changes send EN_CHANGE synchronously, including
@@ -112,7 +104,6 @@ private:
             pending_destination_ == playlist_destination_mode::append_dedicated
                 ? IDC_DESTINATION_APPEND : IDC_DESTINATION_CREATE_NEW);
         uSetDlgItemText(window_, IDC_DEDICATED_NAME, pending_name_.c_str());
-        update_name_enabled();
     }
 
     void notify_state_changed() const {
@@ -156,7 +147,6 @@ private:
                     self->pending_destination_ = id == IDC_DESTINATION_APPEND
                         ? playlist_destination_mode::append_dedicated
                         : playlist_destination_mode::create_new;
-                    self->update_name_enabled();
                 }
                 self->notify_state_changed();
                 return TRUE;

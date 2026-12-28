@@ -2,7 +2,7 @@
 
 An independent foobar2000 component by DJ Graco for playing and converting audio in reverse.
 
-**Development status:** the reverse PCM input decoder is implemented, including the hybrid RAM/disk cache, SDK file adapter and sample-accurate seeking in the reversed stream. The native playlist context-menu command is implemented. Actual in-foobar2000 tests are still pending; this is an initial test build, not a user-ready release.
+**Development status:** the reverse PCM input decoder is implemented, including the hybrid RAM/disk cache, SDK file adapter and sample-accurate seeking in the reversed stream. The native playlist context-menu commands are implemented. The create-new and reusable dedicated playlist modes have been tested in foobar2000. Manual tests of in-place replacement are still pending; this is a development build, not a user-ready release.
 
 ## Reverse decoding
 
@@ -17,29 +17,31 @@ An independent foobar2000 component by DJ Graco for playing and converting audio
 
 1. Select one or more local tracks in a foobar2000 playlist.
 2. Open the context menu (keyboard: Shift+F10 or Context Menu key).
-3. Choose **Utilities > Reverse (foo_reverser)**.
-4. The component sends the reversed entries to the destination selected in Preferences, activates it, and selects and focuses the newly added entries. Playback is not started automatically.
+3. Open **Utilities > Reverse Player** and choose one of the following commands:
+   - **Reverse**: sends the reversed entries to the destination selected in Preferences, activates it and selects and focuses the new entries.
+   - **Reverse in place**: replaces selected rows of an editable, ordinary active playlist in place, independently of the destination preference. Unselected rows and the total item count remain unchanged, including duplicate tracks and noncontiguous selections. Selection and focus remain on their original positions. One undo point covers the entire replacement batch. Autoplaylists, locked playlists, library invocations, and any invocation whose active-playlist selection cannot be verified fall back to the dedicated playlist. A generic keyboard invocation must also identify its selection as coming from the active playlist.
+4. Neither command starts playback automatically.
 5. Play the entries normally, or use foobar2000's Converter to export reversed audio.
 
-By default the selected track order is preserved. Duplicates and subsong IDs are always preserved. Applying the same command to an already reversed entry produces an entry for its original track, not a nested reverse decoder. A mixed selection toggles each selected track individually. Unsupported path types disable the command for the entire selection; the decoder validates the actual local file and duration later. The source files are left untouched. Track information is requested asynchronously after inserting entries, without decoding audio at menu invocation.
+By default the selected track order is preserved. Duplicates and subsong IDs are always preserved. Applying the same command to an already reversed entry produces an entry for its original track, not a nested reverse decoder. A mixed selection toggles each selected track individually. Unsupported path types disable the command for the entire selection; the decoder validates the actual local file and duration later. The source files are left untouched. Track information is requested asynchronously after inserting or replacing entries, without decoding audio at menu invocation.
 
 ### Playlist preferences
 
 Open **Preferences > Tools > Reverse Player**.
 
-**Playlist destination**:
+**Playlist destination** (for the Reverse command):
 
 - **Create a new playlist** (default): each invocation creates a separate playlist named Reversed, or Reversed (2), etc. if the name is already in use.
 - **Append to a dedicated playlist**: on first use, the component creates a uniquely named playlist using the configured **Dedicated playlist name** (default: Reversed). If that name is already in use, it uses the next numbered name (Reversed (2), etc.). Subsequent invocations append to that same playlist without removing its existing items. The destination is remembered by foobar2000's playlist GUID, not its name or position; renaming or moving it does not change the destination. A previously existing playlist with the same name is not adopted. If the dedicated playlist is removed, locked, or becomes an autoplaylist, the component creates a new dedicated playlist. An undo point is created before appending to an existing dedicated playlist.
 
-**Dedicated playlist name** (enabled in append mode): defines the base name for a new or recreated dedicated playlist. Blank or whitespace-only values use Reversed. Custom UTF-8 names are supported. Changing this setting does not rename an existing playlist or adopt a same-name playlist; you can rename the dedicated playlist manually and it will still be recognized by GUID.
+**Dedicated playlist name**: defines the base name for a new or recreated dedicated playlist. It is always editable because the dedicated playlist is also the fallback for Reverse in place, even when Reverse is set to create a new playlist. Blank or whitespace-only values use Reversed. Custom UTF-8 names are supported. Changing this setting does not rename an existing playlist or adopt a same-name playlist; you can rename the dedicated playlist manually and it will still be recognized by GUID.
 
 **Reverse track order**:
 
 - Unchecked (default): A, B, C become reversed A, reversed B, reversed C.
 - Checked: A, B, C become reversed C, reversed B, reversed A.
 
-The order setting affects only the newly added batch; it never rearranges previous entries. Applying Reverse twice to the selected batch with the same order setting restores the original locations and order in the next batch. The setting does not affect PCM precision, caching or seeking.
+The order setting affects only the selected batch of tracks. In append and create-new modes it affects only the newly added entries. With Reverse in place it reverses the order within the selected positions, without moving any unselected tracks. Applying the same reverse command twice to the same selection with the same order setting restores the original locations and order. The setting does not affect PCM precision, caching or seeking.
 
 The native controls save settings with Apply or OK, and Cancel discards unapplied changes. Reset previews all defaults until applied. The existing track order preference is retained across upgrades. The settings take effect on the next invocation; no restart is required.
 
@@ -51,7 +53,8 @@ The original tags are retained. When no non-empty TITLE is available, the virtua
 - Select a short WAV or FLAC, invoke the context-menu command with the keyboard, check the new playlist and listen to the result. Verify the original playlist remains intact.
 - Test seeking to start, middle and end; stop during preparation of a longer file; then play another track.
 - Test a selection with multiple tracks in both playlist-order settings, a track with a nonzero subsong ID if available, and applying the command a second time to restore original locations and order. Confirm that the setting is saved after restarting foobar2000. Verify migration from an older build with the checkbox enabled, keyboard/NVDA operation, Apply, Cancel, Reset, and both light and dark modes.
-- Test both destination modes, including repeated appends from different source playlists and from the dedicated playlist itself. Verify that only the newly appended items are selected, the first is focused, and previous items remain unchanged. Test renaming and reordering the dedicated playlist, restarting foobar2000, deleting the playlist, Undo/Redo, a pre-existing same-name playlist, and a locked or autoplaylist destination. Confirm that changing back to create-new mode retains the remembered dedicated destination for later use. Test the dedicated name field (native label, disabled in create-new mode, custom and Unicode names, blank/whitespace fallback, name collisions, Apply/Reset/Cancel, behavior after changing the name with an existing destination).
+- Test both insertion modes, including repeated appends from different source playlists and from the dedicated playlist itself. Verify that only the newly appended items are selected, the first is focused, and previous items remain unchanged. Test renaming and reordering the dedicated playlist, restarting foobar2000, deleting the playlist, Undo/Redo, a pre-existing same-name playlist, and a locked or autoplaylist destination. Confirm that changing back to create-new mode retains the remembered dedicated destination for later use. Test the dedicated name field (native label, enabled in both modes, custom and Unicode names, blank/whitespace fallback, name collisions, Apply/Reset/Cancel, behavior after changing the name with an existing destination).
+- Test in-place replacement on an ordinary playlist: noncontiguous selections, unselected duplicate tracks, subsong IDs, mixed reversed and normal entries, both track-order settings, repeated reversal, preserved focus and selection, Undo/Redo, and invoking while a track is playing. Verify fallback to the dedicated playlist from the media library, an autoplaylist or a locked playlist, including a same-handle selection in another context. Test both commands with their own keyboard shortcuts, including the previous Reverse shortcut after upgrading, and verify that Reverse in place is independent of the two radio settings. Test Apply/Reset/Cancel and retaining the chosen mode after restart.
 - Convert a reversed 16- or 24-bit lossless test file without DSP, ReplayGain or dither and compare whole PCM frames to an independently reversed result. Test stereo channel order and a longer file that exceeds the RAM cache.
 - Verify that newly created virtual tracks can be saved and reopened, that source tags are not modified, and that actual temporary-file resources are released after stopping or completing decoding.
 

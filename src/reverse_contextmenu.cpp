@@ -1,4 +1,5 @@
 #include "reverse_path.h"
+#include "reverse_playlist.h"
 #include "reverse_preferences.h"
 
 #include <foobar2000/SDK/foobar2000-lite.h>
@@ -7,11 +8,19 @@
 #include <foobar2000/SDK/configStore.h>
 #include <foobar2000/SDK/playlist.h>
 #include <foobar2000/SDK/popup_message.h>
+#include <foobar2000/SDK/ui.h>
 
 namespace foo_reverser {
 namespace {
 
-constexpr char menu_name[] = "Reverse (foo_reverser)";
+// Keep the command GUID from the flat menu so existing shortcuts survive.
+constexpr GUID reverse_guid = {
+    0xa7f861ae, 0x4190, 0x422b, {0x9d, 0xdd, 0xab, 0xde, 0x59, 0x20, 0xd4, 0x4f}};
+constexpr GUID reverse_in_place_guid = {0x2ff2d95a, 0xa2d8, 0x4f59, {0x87, 0x5a, 0xd2, 0x55, 0x33, 0x98, 0x58, 0x1f}};
+constexpr GUID reverse_menu_group_guid = {0x573e1dcd, 0x313d, 0x49de, {0x8f, 0x82, 0x02, 0x43, 0x0f, 0xb3, 0xd8, 0x1f}};
+
+static contextmenu_group_popup_factory reverse_menu_group(
+    reverse_menu_group_guid, contextmenu_groups::utilities, "Reverse Player");
 constexpr char new_playlist_base_name[] = "Reversed";
 constexpr char dedicated_playlist_key[] = "foo_reverser.dedicated_playlist_guid";
 
@@ -32,9 +41,9 @@ struct destination_playlist {
     bool newly_created;
 };
 
-bool can_append_to_dedicated(playlist_manager_v5& playlists, t_size index) {
-    // Never edit a locked playlist or an autoplaylist, even if it is our
-    // former dedicated destination. Do not rely on its name or position.
+bool can_edit_playlist(playlist_manager_v5& playlists, t_size index) {
+    // Never edit a locked playlist or an autoplaylist in either mode.
+    // The dedicated destination is resolved by GUID rather than name.
     return index < playlists.get_playlist_count() &&
         !playlists.playlist_lock_is_present(index) &&
         !autoplaylist_manager::get()->is_client_present(index);
@@ -47,7 +56,7 @@ destination_playlist choose_destination(playlist_manager_v5& playlists,
         const auto id = fb2k::configStore::get()->getConfigGUID(dedicated_playlist_key);
         if (id != pfc::guid_null) {
             const auto index = playlists.find_playlist_by_guid(id);
-            if (can_append_to_dedicated(playlists, index)) return {index, false};
+            if (can_edit_playlist(playlists, index)) return {index, false};
         }
     }
 
@@ -67,29 +76,110 @@ destination_playlist choose_destination(playlist_manager_v5& playlists,
     return {index, true};
 }
 
+// Only a confirmed active-playlist selection can authorize editing the
+// current playlist. A generic keyboard invocation must also identify its
+// selection's source; matching handles alone could be a library selection.
+bool is_active_playlist_selection(const GUID& caller) {
+    if (caller == contextmenu_item::caller_active_playlist_selection) return true;
+    if (caller != contextmenu_item::caller_keyboard_shortcut_list) return false;
+    return ui_selection_manager_v2::get()->get_selection_type(
+        ui_selection_manager_v2::flag_no_now_playing) ==
+        contextmenu_item::caller_active_playlist_selection;
+}
+
+bool try_replace_current_selection(playlist_manager_v5& playlists,
+                                   metadb_handle_list_cref tracks,
+                                   metadb_handle_list_cref targets,
+                                   const GUID& caller) {
+    if (!is_active_playlist_selection(caller)) return false;
+    const auto index = playlists.get_active_playlist();
+    if (!can_edit_playlist(playlists, index)) return false;
+
+    const auto item_count = playlists.playlist_get_item_count(index);
+    // Enumerate the actual selected rows, not all occurrences of their tracks.
+    // A changed/mismatched context cannot safely identify the intended rows.
+    const auto positions = match_playlist_selection(item_count, tracks.get_count(),
+        [&](auto&& visit) {
+            playlists.playlist_enum_items(index,
+                [&](t_size position, const metadb_handle_ptr& item, bool selected) {
+                    return !selected || visit(position, item);
+                }, bit_array_true());
+        },
+        [&](std::size_t selection_index, const metadb_handle_ptr& item) {
+            return item == tracks.get_item(selection_index);
+        });
+    if (!positions) return false;
+
+    // Restore precisely the original selection and focus if the core's
+    // replacement notifications changed them. Prepare the mask before edits.
+    pfc::bit_array_bittable selected(item_count);
+    for (const auto position : *positions) selected.set(position, true);
+    const auto focus = playlists.playlist_get_focus_item(index);
+    // Keep an independent handle snapshot: notifications can update the
+    // UI's shared selection during replacement.
+    metadb_handle_list originals;
+    originals.add_items(tracks);
+
+    replace_playlist_selection(*positions,
+        [&](std::size_t i) { return originals.get_item(i) == targets.get_item(i); },
+        [&] { playlists.playlist_undo_backup(index); },
+        [&](std::size_t position, std::size_t i) {
+            return playlists.playlist_replace_item(index, position, targets.get_item(i));
+        },
+        [&](std::size_t position, std::size_t i) {
+            metadb_handle_ptr current;
+            return playlists.playlist_get_item_handle(current, index, position) &&
+                current == originals.get_item(i);
+        },
+        [&] { return playlists.playlist_undo_restore(index); });
+
+    playlists.playlist_set_selection(index, bit_array_true(), selected);
+    if (playlists.playlist_get_focus_item(index) != focus) {
+        playlists.playlist_set_focus_item(index, focus);
+    }
+    return true;
+}
+
 class reverse_contextmenu : public contextmenu_item_simple {
 public:
-    GUID get_parent() override { return contextmenu_groups::utilities; }
-    unsigned get_num_items() override { return 1; }
+    GUID get_parent() override { return reverse_menu_group_guid; }
+    unsigned get_num_items() override { return static_cast<unsigned>(reverse_command::count); }
 
-    GUID get_item_guid(unsigned) override {
-        return {0xa7f861ae, 0x4190, 0x422b, {0x9d, 0xdd, 0xab, 0xde, 0x59, 0x20, 0xd4, 0x4f}};
+    GUID get_item_guid(unsigned index) override {
+        switch (static_cast<reverse_command>(index)) {
+        case reverse_command::reverse: return reverse_guid;
+        case reverse_command::reverse_in_place: return reverse_in_place_guid;
+        default: return pfc::guid_null;
+        }
     }
 
-    void get_item_name(unsigned, pfc::string_base& out) override {
-        out = menu_name;
+    void get_item_name(unsigned index, pfc::string_base& out) override {
+        switch (static_cast<reverse_command>(index)) {
+        case reverse_command::reverse: out = "Reverse"; break;
+        case reverse_command::reverse_in_place: out = "Reverse in place"; break;
+        default: out.reset(); break;
+        }
     }
 
-    bool get_item_description(unsigned, pfc::string_base& out) override {
-        out = "Send the selected tracks reversed to a destination playlist, "
-              "or restore original tracks for already reversed entries.";
-        return true;
+    bool get_item_description(unsigned index, pfc::string_base& out) override {
+        switch (static_cast<reverse_command>(index)) {
+        case reverse_command::reverse:
+            out = "Reverse the selected tracks using the configured playlist destination, "
+                  "or restore original tracks for already reversed entries.";
+            return true;
+        case reverse_command::reverse_in_place:
+            out = "Reverse the selected tracks in the current playlist, "
+                  "or use the dedicated playlist if in-place replacement is not possible.";
+            return true;
+        default:
+            return false;
+        }
     }
 
     bool context_get_display(unsigned index, metadb_handle_list_cref tracks,
                              pfc::string_base& out, unsigned& flags,
                              const GUID&) override {
-        if (index != 0 || tracks.get_count() == 0) return false;
+        if (index >= get_num_items() || tracks.get_count() == 0) return false;
         get_item_name(index, out);
         flags = 0;
         // Never open files on the UI thread while constructing the menu.
@@ -104,8 +194,8 @@ public:
     }
 
     void context_command(unsigned index, metadb_handle_list_cref tracks,
-                         const GUID&) override {
-        if (index != 0 || tracks.get_count() == 0) return;
+                         const GUID& caller) override {
+        if (index >= get_num_items() || tracks.get_count() == 0) return;
 
         try {
             // Validate and create every destination handle before creating a
@@ -129,30 +219,36 @@ public:
                 targets.add_item(target);
             }
 
-            // Append to the selected destination, never clear its previous
-            // content, and do not start playback as a side effect.
+            // The explicit in-place command only replaces when the caller,
+            // selection and playlist are verified. Otherwise it appends to
+            // the dedicated destination, regardless of the Reverse setting.
             auto playlists = playlist_manager_v5::get();
-            const auto destination = choose_destination(*playlists, get_playlist_destination_mode());
-            const auto destination_index = destination.index;
-            const auto before = playlists->playlist_get_item_count(destination_index);
-            if (targets.get_count() > SIZE_MAX - before) {
-                throw std::runtime_error("Reverse Player playlist size overflow");
+            const auto plan = plan_reverse_command(
+                static_cast<reverse_command>(index), get_playlist_destination_mode());
+            if (!plan.try_in_place ||
+                !try_replace_current_selection(*playlists, tracks, targets, caller)) {
+                const auto destination = choose_destination(*playlists, plan.insertion_destination);
+                const auto destination_index = destination.index;
+                const auto before = playlists->playlist_get_item_count(destination_index);
+                if (targets.get_count() > SIZE_MAX - before) {
+                    throw std::runtime_error("Reverse Player playlist size overflow");
+                }
+                if (!destination.newly_created) playlists->playlist_undo_backup(destination_index);
+                // The SDK's playlist_add_items() appends at the end, using the
+                // established insertion path of the original create-new mode.
+                if (!playlists->playlist_add_items(destination_index, targets, bit_array_true()) ||
+                    playlists->playlist_get_item_count(destination_index) != before + targets.get_count()) {
+                    // Never clear or roll back unrelated content on an unexpected
+                    // failure; the existing dedicated playlist has an undo point.
+                    throw std::runtime_error("Could not append the full selection to the Reverse Player playlist");
+                }
+                // Select/focus only the new batch, not entries from earlier calls.
+                playlists->playlist_set_selection(destination_index, bit_array_true(),
+                    pfc::bit_array_range(before, targets.get_count()));
+                playlists->set_active_playlist(destination_index);
+                playlists->playlist_set_focus_item(destination_index, before);
+                playlists->playlist_ensure_visible(destination_index, before);
             }
-            if (!destination.newly_created) playlists->playlist_undo_backup(destination_index);
-            // The SDK's playlist_add_items() appends at the end, using the
-            // established insertion path of the original create-new mode.
-            if (!playlists->playlist_add_items(destination_index, targets, bit_array_true()) ||
-                playlists->playlist_get_item_count(destination_index) != before + targets.get_count()) {
-                // Never clear or roll back unrelated content on an unexpected
-                // failure; the existing dedicated playlist has an undo point.
-                throw std::runtime_error("Could not append the full selection to the Reverse Player playlist");
-            }
-            // Select/focus only the new batch, not entries from earlier calls.
-            playlists->playlist_set_selection(destination_index, bit_array_true(),
-                pfc::bit_array_range(before, targets.get_count()));
-            playlists->set_active_playlist(destination_index);
-            playlists->playlist_set_focus_item(destination_index, before);
-            playlists->playlist_ensure_visible(destination_index, before);
 
             // Ask the core to load track info asynchronously, not PCM. This
             // lets tagged tracks display normally without blocking the menu.
