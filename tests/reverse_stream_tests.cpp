@@ -1,4 +1,5 @@
 #include "../src/reverse_path.h"
+#include "../src/reverse_playback.h"
 #include "../src/reverse_preferences.h"
 #include "../src/reverse_playlist.h"
 #include "../src/reverse_stream.h"
@@ -69,6 +70,109 @@ void test_reverse_command_plan() {
                 in_place.insertion_destination == playlist_destination_mode::append_dedicated,
                 "Reverse in place must be independent of the ordinary Reverse setting");
     }
+}
+
+void test_one_shot_playback() {
+    // The positions, not handle equality alone, distinguish multiple
+    // occurrences of a track in the selection.
+    require(!playback_selection_index({}, 0), "Empty selection chose a track");
+    require(playback_selection_index({7}, 9) == 0, "One selected track lost to a different focus");
+    require(playback_selection_index({1, 4, 8}, 4) == 1, "Focused noncontiguous selection not chosen");
+    require(playback_selection_index({1, 4, 8}, 8) == 2, "Last focused selection not chosen");
+    require(!playback_selection_index({1, 4, 8}, 3), "Unselected focus chose an arbitrary track");
+    require(!playback_selection_index({1, 4, 8}, (std::numeric_limits<std::size_t>::max)()),
+            "Missing focus chose an arbitrary track");
+
+    struct queue_fixture {
+        std::vector<int> items;
+        unsigned adds = 0, starts = 0, removes = 0;
+        bool add_before_throw = false;
+        bool add_refused = false;
+        bool start_throws = false;
+        bool consume_before_throw = false;
+        bool remove_refused = false;
+        bool external_addition = false;
+        static constexpr int target_value() { return 123; }
+
+        one_shot_queue_state inspect() const {
+            if (items.empty()) return one_shot_queue_state::empty;
+            if (items.size() == 1 && items.front() == target_value()) return one_shot_queue_state::target_only;
+            return one_shot_queue_state::other;
+        }
+        void add() {
+            ++adds;
+            if (!add_refused) items.push_back(target_value());
+            if (external_addition) items.push_back(987);
+            if (add_before_throw) throw std::runtime_error("SDK add threw after insertion");
+        }
+        void start() {
+            ++starts;
+            if (items.size() != 1 || items.front() != target_value()) {
+                throw std::runtime_error("Playback started without the exact one-shot item");
+            }
+            if (!start_throws || consume_before_throw) items.erase(items.begin());
+            if (start_throws) throw std::runtime_error("SDK start threw");
+        }
+        void remove() {
+            ++removes;
+            if (!remove_refused) items.erase(items.begin());
+        }
+        void play() {
+            start_one_shot_reverse([&] { return inspect(); }, [&] { add(); },
+                [&] { start(); }, [&] { remove(); });
+        }
+    };
+
+    queue_fixture good;
+    good.play();
+    require(good.items.empty() && good.adds == 1 && good.starts == 1 && good.removes == 0,
+            "One-shot did not queue and start exactly once");
+
+    for (const std::vector<int>& existing : {std::vector<int>{7, 9, 7}, std::vector<int>{123}}) {
+        queue_fixture busy;
+        busy.items = existing;
+        expect_throw<std::runtime_error>([&] { busy.play(); }, "Nonempty queue was accepted");
+        require(busy.items == existing && busy.adds == 0 && busy.starts == 0 && busy.removes == 0,
+                "Nonempty queue changed, including an already queued same target");
+    }
+
+    queue_fixture refused;
+    refused.add_refused = true;
+    expect_throw<std::runtime_error>([&] { refused.play(); }, "Silently refused add was accepted");
+    require(refused.items.empty() && refused.adds == 1 && refused.starts == 0 && refused.removes == 0,
+            "Playback started after a refused add");
+
+    queue_fixture add_failure;
+    add_failure.add_before_throw = true;
+    expect_throw<std::runtime_error>([&] { add_failure.play(); }, "Add exception ignored");
+    require(add_failure.items.empty() && add_failure.starts == 0 && add_failure.removes == 1,
+            "Add exception left its temporary item");
+
+    queue_fixture start_failure;
+    start_failure.start_throws = true;
+    expect_throw<std::runtime_error>([&] { start_failure.play(); }, "Start exception ignored");
+    require(start_failure.items.empty() && start_failure.starts == 1 && start_failure.removes == 1,
+            "Start exception left its temporary item");
+
+    queue_fixture consumed_failure;
+    consumed_failure.start_throws = true;
+    consumed_failure.consume_before_throw = true;
+    expect_throw<std::runtime_error>([&] { consumed_failure.play(); }, "Post-consumption exception ignored");
+    require(consumed_failure.items.empty() && consumed_failure.removes == 0,
+            "Cleanup attempted removal after the core consumed the item");
+
+    queue_fixture changed;
+    changed.external_addition = true;
+    expect_throw<std::runtime_error>([&] { changed.play(); }, "Changed queue was accepted");
+    require(changed.items == std::vector<int>{123, 987} && changed.starts == 0 && changed.removes == 0,
+            "Cleanup removed unrelated or ambiguous queue entries");
+
+    queue_fixture failed_cleanup;
+    failed_cleanup.start_throws = true;
+    failed_cleanup.remove_refused = true;
+    expect_throw<std::runtime_error>([&] { failed_cleanup.play(); }, "Cleanup refusal was hidden");
+    require(failed_cleanup.items == std::vector<int>{123} && failed_cleanup.removes == 1,
+            "Cleanup refusal was not handled conservatively");
 }
 
 void test_replace_selection() {
@@ -590,6 +694,7 @@ void test_stream_failures() {
 void run_reverse_stream_tests() {
     test_playlist_destination_preferences();
     test_reverse_command_plan();
+    test_one_shot_playback();
     test_replace_selection();
     test_paths();
     test_source_title();
@@ -597,5 +702,5 @@ void run_reverse_stream_tests() {
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
-    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
+    std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection/queue guards, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

@@ -60,6 +60,7 @@
     <ClInclude Include="src\reverse_stream.h" />
     <ClInclude Include="src\reverse_preferences.h" />
     <ClInclude Include="src\reverse_playlist.h" />
+    <ClInclude Include="src\reverse_playback.h" />
     <ClInclude Include="src\reverse_preferences_resource.h" />
   </ItemGroup>
   <ItemGroup>

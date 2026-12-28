@@ -49,6 +49,7 @@
     <ClInclude Include="..\src\reverse_path.h" />
     <ClInclude Include="..\src\reverse_preferences.h" />
     <ClInclude Include="..\src\reverse_playlist.h" />
+    <ClInclude Include="..\src\reverse_playback.h" />
     <ClInclude Include="..\src\reverse_stream.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

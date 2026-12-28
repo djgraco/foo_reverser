@@ -1,4 +1,5 @@
 #include "reverse_path.h"
+#include "reverse_playback.h"
 #include "reverse_playlist.h"
 #include "reverse_preferences.h"
 
@@ -7,6 +8,8 @@
 #include <foobar2000/SDK/autoplaylist.h>
 #include <foobar2000/SDK/configStore.h>
 #include <foobar2000/SDK/playlist.h>
+#include <foobar2000/SDK/menu.h>
+#include <foobar2000/SDK/playback_control.h>
 #include <foobar2000/SDK/popup_message.h>
 #include <foobar2000/SDK/ui.h>
 
@@ -262,6 +265,172 @@ public:
 };
 
 static contextmenu_item_factory_t<reverse_contextmenu> reverse_contextmenu_factory;
+
+// Play reverse uses a separate main-menu and keyboard-only context command.
+// Neither shares an ID with the two existing playlist-editing commands.
+constexpr GUID play_reverse_main_guid = {0x5c5308f2, 0x5e52, 0x4b4a, {0x92, 0xa6, 0x55, 0xe7, 0xaa, 0xa5, 0xa0, 0xcc}};
+constexpr GUID play_reverse_context_guid = {0xe309583c, 0xa8ee, 0x4a94, {0x83, 0x19, 0x5e, 0x9c, 0xac, 0x38, 0x75, 0xd7}};
+constexpr char play_reverse_name[] = "Play reverse";
+
+// For an explicit context selection, one handle is always unambiguous.
+// A multi-selection must be verified against the active playlist rows;
+// only then can its focused selected slot identify the intended track.
+metadb_handle_ptr context_playback_target(playlist_manager& playlists,
+                                         metadb_handle_list_cref tracks,
+                                         const GUID& caller) {
+    if (tracks.get_count() == 0) return {};
+    if (tracks.get_count() == 1) return tracks.get_item(0);
+    if (!is_active_playlist_selection(caller)) return {};
+
+    const auto index = playlists.get_active_playlist();
+    if (index >= playlists.get_playlist_count()) return {};
+    const auto positions = match_playlist_selection(
+        playlists.playlist_get_item_count(index), tracks.get_count(),
+        [&](auto&& visit) {
+            playlists.playlist_enum_items(index,
+                [&](t_size position, const metadb_handle_ptr& item, bool selected) {
+                    return !selected || visit(position, item);
+                }, bit_array_true());
+        },
+        [&](std::size_t i, const metadb_handle_ptr& item) {
+            return item == tracks.get_item(i);
+        });
+    if (!positions) return {};
+    const auto selected = playback_selection_index(*positions, playlists.playlist_get_focus_item(index));
+    return selected ? tracks.get_item(*selected) : metadb_handle_ptr{};
+}
+
+// Playback menu action always uses the active playlist, not the current
+// transport's remembered playing track. When nothing is selected, a valid
+// focused row is itself an explicit indication of a track.
+metadb_handle_ptr main_playback_target(playlist_manager& playlists) {
+    const auto index = playlists.get_active_playlist();
+    if (index >= playlists.get_playlist_count()) return {};
+    metadb_handle_list selected;
+    playlists.playlist_get_selected_items(index, selected);
+    if (selected.get_count() != 0) {
+        return context_playback_target(playlists, selected,
+            contextmenu_item::caller_active_playlist_selection);
+    }
+    const auto focus = playlists.playlist_get_focus_item(index);
+    if (focus >= playlists.playlist_get_item_count(index)) return {};
+    metadb_handle_ptr track;
+    return playlists.playlist_get_item_handle(track, index, focus) ? track : metadb_handle_ptr{};
+}
+
+bool can_play_reverse(const metadb_handle_ptr& source) {
+    return source && can_toggle_location(source->get_path());
+}
+
+// One-shot playback uses exactly the same virtual handle as Reverse does,
+// but never inserts it into (or replaces an item on) any playlist.
+void play_reverse_track(playlist_manager& playlists, const metadb_handle_ptr& source) {
+    if (!source) {
+        throw std::invalid_argument("Play reverse requires a selected track or a focused selected track");
+    }
+    const auto location = toggle_reverse_location(source->get_path(), source->get_subsong_index());
+    auto target = metadb::get()->handle_create(location.path.c_str(), location.subsong);
+    if (!target) throw std::runtime_error("Could not create a Reverse Player track");
+    auto playback = playback_control::get();
+
+    // queue_add_item() takes a handle without an associated playlist slot.
+    // The test build deliberately declines a nonempty queue. Its contents
+    // must not be discarded or reordered to achieve immediate playback.
+    start_one_shot_reverse(
+        [&] {
+            pfc::list_t<t_playback_queue_item> queue;
+            playlists.queue_get_contents(queue);
+            if (queue.get_count() == 0) return one_shot_queue_state::empty;
+            if (queue.get_count() == 1 && queue[0].m_handle == target) {
+                return one_shot_queue_state::target_only;
+            }
+            return one_shot_queue_state::other;
+        },
+        [&] { playlists.queue_add_item(target); },
+        [&] { playback->start(playback_control::track_command_next, false); },
+        [&] { playlists.queue_remove_mask(pfc::bit_array_one(0)); });
+}
+
+class play_reverse_mainmenu : public mainmenu_commands {
+public:
+    t_uint32 get_command_count() override { return 1; }
+    GUID get_command(t_uint32) override { return play_reverse_main_guid; }
+    GUID get_parent() override { return mainmenu_groups::playback_controls; }
+
+    void get_name(t_uint32, pfc::string_base& out) override { out = play_reverse_name; }
+    bool get_description(t_uint32, pfc::string_base& out) override {
+        out = "Play the indicated track in reverse without modifying any playlist.";
+        return true;
+    }
+
+    bool get_display(t_uint32 index, pfc::string_base& out, t_uint32& flags) override {
+        if (index != 0) return false;
+        get_name(index, out);
+        flags = flag_disabled;
+        try {
+            if (can_play_reverse(main_playback_target(*playlist_manager::get()))) flags = 0;
+        } catch (...) {
+            // Menu creation must not fail because the selection is unavailable.
+        }
+        return true;
+    }
+
+    void execute(t_uint32 index, service_ptr_t<service_base>) override {
+        if (index != 0) return;
+        try {
+            auto playlists = playlist_manager::get();
+            play_reverse_track(*playlists, main_playback_target(*playlists));
+        } catch (const std::exception& e) {
+            popup_message::g_complain("Reverse Player", e);
+        }
+    }
+};
+
+class play_reverse_shortcut : public contextmenu_item_simple {
+public:
+    unsigned get_num_items() override { return 1; }
+    GUID get_parent() override { return reverse_menu_group_guid; }
+    GUID get_item_guid(unsigned) override { return play_reverse_context_guid; }
+    // SDK: FORCE_OFF commands are only available in Keyboard Shortcuts.
+    t_enabled_state get_enabled_state(unsigned) override { return FORCE_OFF; }
+
+    void get_item_name(unsigned, pfc::string_base& out) override { out = play_reverse_name; }
+    bool get_item_description(unsigned, pfc::string_base& out) override {
+        out = "Play the indicated track in reverse without modifying any playlist.";
+        return true;
+    }
+
+    bool context_get_display(unsigned index, metadb_handle_list_cref tracks,
+                             pfc::string_base& out, unsigned& flags,
+                             const GUID& caller) override {
+        if (index != 0 || tracks.get_count() == 0) return false;
+        get_item_name(index, out);
+        flags = FLAG_DISABLED_GRAYED;
+        try {
+            if (can_play_reverse(context_playback_target(*playlist_manager::get(), tracks, caller))) {
+                flags = 0;
+            }
+        } catch (...) {
+            // Treat an unavailable or unverified selection as disabled.
+        }
+        return true;
+    }
+
+    void context_command(unsigned index, metadb_handle_list_cref tracks,
+                         const GUID& caller) override {
+        if (index != 0 || tracks.get_count() == 0) return;
+        try {
+            auto playlists = playlist_manager::get();
+            play_reverse_track(*playlists, context_playback_target(*playlists, tracks, caller));
+        } catch (const std::exception& e) {
+            popup_message::g_complain("Reverse Player", e);
+        }
+    }
+};
+
+static mainmenu_commands_factory_t<play_reverse_mainmenu> play_reverse_mainmenu_factory;
+static contextmenu_item_factory_t<play_reverse_shortcut> play_reverse_shortcut_factory;
+
 
 } // namespace
 } // namespace foo_reverser
