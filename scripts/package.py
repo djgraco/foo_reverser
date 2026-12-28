@@ -1,6 +1,8 @@
 """Validate the built DLL architectures and create a multi-architecture package."""
+import argparse
 import hashlib
 from pathlib import Path
+import re
 import struct
 import zipfile
 
@@ -22,7 +24,20 @@ def verify_machine(path: Path, expected: int) -> None:
             raise ValueError(f"{path}: unexpected machine 0x{machine:04x}")
 
 
+def package_filename(release_tag: str | None) -> str:
+    if release_tag is None:
+        return "foo_reverser.fb2k-component"
+    match = re.fullmatch(r"v?([0-9]+(?:\.[0-9]+)+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?)", release_tag)
+    if not match:
+        raise ValueError(f"Unsupported release tag: {release_tag!r}; use e.g. v1.0 or v1.0-beta.1")
+    return f"foo_reverser-{match.group(1)}.fb2k-component"
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-tag", help="Name the package using a release tag, e.g. v1.0")
+    args = parser.parse_args()
+    filename = package_filename(args.release_tag)
     dlls = [
         (ROOT / "build/Win32/Release/foo_reverser.dll", 0x014C, "foo_reverser.dll"),
         (ROOT / "build/x64/Release/foo_reverser.dll", 0x8664, "x64/foo_reverser.dll"),
@@ -30,7 +45,7 @@ def main() -> None:
     for path, machine, _ in dlls:
         verify_machine(path, machine)
     DIST.mkdir(exist_ok=True)
-    package = DIST / "foo_reverser.fb2k-component"
+    package = DIST / filename
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path, _, name in dlls:
             zf.write(path, name)
@@ -38,7 +53,7 @@ def main() -> None:
         if zf.testzip() is not None or zf.namelist() != [entry[2] for entry in dlls]:
             raise RuntimeError("Package integrity check failed")
     checksum = hashlib.sha256(package.read_bytes()).hexdigest()
-    (DIST / "foo_reverser.fb2k-component.sha256").write_text(
+    (DIST / f"{package.name}.sha256").write_text(
         f"{checksum}  {package.name}\n", encoding="ascii"
     )
     print(f"{package.name}: SHA-256 {checksum}")
