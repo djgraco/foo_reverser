@@ -4,11 +4,81 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import struct
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
+
+# Windows FILETIME: 100 ns units since 1601-01-01 UTC.
+FILETIME_UNIX_EPOCH = 116_444_736_000_000_000
+
+
+def filetime(timestamp_ns: int) -> int:
+    result = FILETIME_UNIX_EPOCH + timestamp_ns // 100
+    if not 0 <= result <= 0xFFFFFFFFFFFFFFFF:
+        raise ValueError("File timestamp is outside the FILETIME range")
+    return result
+
+
+def creation_time_ns(st: os.stat_result, *, windows: bool) -> int | None:
+    birth = getattr(st, "st_birthtime_ns", None)
+    if birth is not None:
+        return birth
+    # Python 3.10-3.11 on Windows exposes creation time as st_ctime_ns.
+    # Never substitute POSIX inode-change time for actual file creation.
+    if windows:
+        return st.st_ctime_ns
+    birth_seconds = getattr(st, "st_birthtime", None)
+    return round(birth_seconds * 1_000_000_000) if birth_seconds is not None else None
+
+
+def ntfs_timestamp_extra(st: os.stat_result, *, windows: bool) -> bytes:
+    birth = creation_time_ns(st, windows=windows)
+    if birth is None:
+        # The NTFS attribute has a fixed three-timestamp layout. Do not invent
+        # a creation timestamp on filesystems where it cannot be obtained.
+        return b""
+    return struct.pack(
+        "<HHIHHQQQ",
+        0x000A, 32, 0, 0x0001, 24,
+        filetime(st.st_mtime_ns),
+        filetime(st.st_atime_ns),
+        filetime(birth),
+    )
+
+
+def zip_file_info(name: str, st: os.stat_result, *, windows: bool) -> zipfile.ZipInfo:
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{name}: expected a regular file")
+    # Keep the standard DOS modification timestamp for compatibility. The
+    # NTFS extra field preserves the original UTC FILETIMEs independently.
+    # ZIP's ordinary timestamp cannot represent dates outside 1980-2107.
+    seconds = st.st_mtime_ns // 1_000_000_000
+    if seconds < 0:
+        modified = (1980, 1, 1, 0, 0, 0)
+    else:
+        modified = time.localtime(seconds)[:6]
+        if modified[0] < 1980:
+            modified = (1980, 1, 1, 0, 0, 0)
+        elif modified[0] > 2107:
+            modified = (2107, 12, 31, 23, 59, 59)
+    info = zipfile.ZipInfo(name, modified)
+    info.external_attr = (st.st_mode & 0xFFFF) << 16
+    info.file_size = st.st_size
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.extra = ntfs_timestamp_extra(st, windows=windows)
+    return info
+
+
+def write_file(zf: zipfile.ZipFile, path: Path, info: zipfile.ZipInfo) -> None:
+    # Stream file contents just like ZipFile.write(), using the captured
+    # metadata rather than taking a fresh stat after reading the source.
+    with path.open("rb") as source, zf.open(info, "w") as dest:
+        shutil.copyfileobj(source, dest)
 
 
 def verify_machine(path: Path, expected: int) -> None:
@@ -43,6 +113,14 @@ def main() -> None:
         (ROOT / "build/Win32/Release/foo_reverser.dll", 0x014C, "foo_reverser.dll"),
         (ROOT / "build/x64/Release/foo_reverser.dll", 0x8664, "x64/foo_reverser.dll"),
     ]
+    notices = [ROOT / "THIRD_PARTY_NOTICES.txt"]
+    # Snapshot all existing entries before any file contents are read:
+    # verifying or copying a DLL may itself update its last-access time.
+    file_infos = {
+        name: zip_file_info(name, path.stat(), windows=os.name == "nt")
+        for path, name in [(p, n) for p, _, n in dlls] +
+        [(p, p.name) for p in notices]
+    }
     for path, machine, _ in dlls:
         verify_machine(path, machine)
     # foobar2000 displays license.txt on component installation. Put the
@@ -51,7 +129,6 @@ def main() -> None:
         (ROOT / "LICENSE-EXCEPTION.txt").read_text(encoding="utf-8") + "\n\n" +
         (ROOT / "LICENSE").read_text(encoding="utf-8")
     )
-    notices = [ROOT / "THIRD_PARTY_NOTICES.txt"]
     repository = "https://github.com/djgraco/foo_reverser"
     revision = args.release_tag or os.environ.get("GITHUB_SHA", "")
     if args.release_tag is None and not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
@@ -67,10 +144,10 @@ def main() -> None:
     package = DIST / filename
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path, _, name in dlls:
-            zf.write(path, name)
+            write_file(zf, path, file_infos[name])
         zf.writestr("license.txt", license_text)
         for path in notices:
-            zf.write(path, path.name)
+            write_file(zf, path, file_infos[path.name])
         zf.writestr("SOURCE.txt", source_notice)
     expected_names = [entry[2] for entry in dlls] + ["license.txt"] + [path.name for path in notices] + ["SOURCE.txt"]
     with zipfile.ZipFile(package) as zf:

@@ -37,5 +37,7 @@ foreach ($platform in @('Win32', 'x64')) {
     & $msbuild 'foo_reverser.vcxproj' /m /t:Build /p:Configuration=Release "/p:Platform=$platform" /verbosity:minimal
     if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $platform." }
 }
+& python -m unittest discover -s tests -p test_package.py
+if ($LASTEXITCODE -ne 0) { throw 'Packaging tests failed.' }
 & python 'scripts/package.py'
 if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
