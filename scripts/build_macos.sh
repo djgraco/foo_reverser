@@ -30,7 +30,7 @@ xcodebuild -workspace foo_reverser.xcworkspace -scheme foo_reverser \
 bundle="build/macos/DerivedData/Build/Products/Release/foo_reverser.component"
 binary="$bundle/Contents/MacOS/foo_reverser"
 test -x "$binary"
-lipo -verify_arch x86_64 arm64 "$binary"
+lipo "$binary" -verify_arch x86_64 arm64
 for arch in x86_64 arm64; do
     nm -arch "$arch" -gU "$binary" | grep -E '[[:space:]]_foobar2000_get_interface$'
 done
