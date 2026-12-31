@@ -104,7 +104,7 @@ The original tags are retained. When no non-empty TITLE is available, the virtua
 - Visual Studio 2022 / MSVC v143, C++20, Windows 10 SDK.
 - Windows x86 (Win32) and x64.
 - The build compiles and runs the standalone PCM, cache, virtual path, selection/subsong and decode lifecycle tests for both architectures before building the DLL.
-- GitHub Actions first runs the portable core tests on Linux with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. Both Build and Release require these checks to pass. The Windows builds then run their native MSVC tests. This does not yet test the DLL inside foobar2000.
+- GitHub Actions first runs the portable core tests on Linux with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer. The Build workflow requires these checks to pass; official release packages are built locally by the maintainer from a commit that passed CI. The Windows builds then run their native MSVC tests. This does not yet test the DLL inside foobar2000.
 - Run the **Build** workflow from the Actions tab, or push a change to the repository. Pull requests also build.
 - Download the `foo_reverser-component` artifact from a successful run. It contains a single `foo_reverser.fb2k-component` package for both architectures and its SHA-256. The package includes licensing notices and a source code reference.
 
@@ -116,12 +116,18 @@ The script writes binaries to `build/Win32/Release` and `build/x64/Release`, and
 
 ## Releases
 
-Publish the release manually on GitHub using a tag such as `v1.0` or `v1.0-beta.1` for the tested commit. The separate **Release** workflow builds the tagged source for x86 and x64 and attaches the versioned component and its SHA-256 to that existing release. For example, tag `v1.0` produces:
+Official release packages are built and uploaded manually by the maintainer. Publishing a GitHub Release does not trigger a release build or upload assets. The Build workflow continues to run memory-safety checks and create test artifacts on pushes, pull requests and manual dispatch.
 
-- `foo_reverser-1.0.fb2k-component`
-- `foo_reverser-1.0.fb2k-component.sha256`
+Before releasing, ensure the desired commit has passed CI and that the version in `src/component.cpp` matches the intended release tag. Build the matching source locally, using the instructions above or the maintainer's own configured environment. When both DLLs have been built in the standard output locations, create the versioned package, for example:
 
-The package contains the same unversioned DLL names as the test build. The release tag determines the asset filenames, not the component version embedded in the DLL. Ensure that the version in `src/component.cpp` matches the release tag before publishing. Release assets appear only after the workflow succeeds. It does not create releases or overwrite existing assets. This workflow requires releases that allow adding assets after publication (not immutable releases).
+    python scripts/package.py --release-tag v1.1
+
+This creates two files in `dist/`:
+
+- `foo_reverser-1.1.fb2k-component`
+- `foo_reverser-1.1.fb2k-component.sha256`
+
+The package contains the same unversioned DLL names as the test build. The release tag determines the asset filenames, not the component version embedded in the DLL. Verify the SHA-256, then create the GitHub Release with the tag for the tested commit, include the changelog and upload both files manually. No workflow attaches or replaces official release assets.
 
 ## Future considerations
 
