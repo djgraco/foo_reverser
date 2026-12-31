@@ -1,11 +1,13 @@
 #include "reverse_preferences.h"
-#include "reverse_preferences_resource.h"
 #include "reverse_path.h"
 
 #include <foobar2000/SDK/foobar2000-lite.h>
 #include <foobar2000/SDK/configStore.h>
+#ifdef _WIN32
+#include "reverse_preferences_resource.h"
 #include <foobar2000/SDK/coreDarkMode.h>
 #include <foobar2000/SDK/preferences_page.h>
+#endif
 
 namespace foo_reverser {
 namespace {
@@ -16,8 +18,7 @@ constexpr char reverse_order_key[] = "foo_reverser.reverse_playlist_order";
 constexpr char destination_mode_key[] = "foo_reverser.playlist_destination_mode";
 constexpr char new_name_key[] = "foo_reverser.new_playlist_name";
 constexpr char dedicated_name_key[] = "foo_reverser.dedicated_playlist_name";
-constexpr GUID preferences_page_guid = {
-    0x10cc99c7, 0xe845, 0x4831, {0xa2, 0xa7, 0x04, 0x16, 0x34, 0x90, 0x3b, 0x27}};
+} // namespace
 
 void set_reverse_playlist_order(bool value) {
     fb2k::configStore::get()->setConfigBool(reverse_order_key, value);
@@ -34,6 +35,11 @@ void set_new_playlist_name(const std::string& value) {
 void set_dedicated_playlist_name(const std::string& value) {
     fb2k::configStore::get()->setConfigString(dedicated_name_key, value.c_str());
 }
+
+#ifdef _WIN32
+namespace {
+constexpr GUID preferences_page_guid = {
+    0x10cc99c7, 0xe845, 0x4831, {0xa2, 0xa7, 0x04, 0x16, 0x34, 0x90, 0x3b, 0x27}};
 
 class reverse_preferences_instance : public preferences_page_instance {
 public:
@@ -198,6 +204,7 @@ public:
 static preferences_page_factory_t<reverse_preferences_page> reverse_preferences_factory;
 
 } // namespace
+#endif
 
 bool get_reverse_playlist_order() {
     return fb2k::configStore::get()->getConfigBool(reverse_order_key, default_reverse_playlist_order);

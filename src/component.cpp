@@ -9,4 +9,6 @@ DECLARE_COMPONENT_VERSION(
     "Create reversed playlists, reverse tracks in place, or play a track in reverse instantly.\n\n"
     "https://github.com/djgraco/foo_reverser");
 
+#ifdef _WIN32
 VALIDATE_COMPONENT_FILENAME("foo_reverser.dll");
+#endif

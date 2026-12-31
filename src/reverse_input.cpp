@@ -12,6 +12,10 @@
 #include <foobar2000/SDK/console.h>
 #include <foobar2000/SDK/threadsLite.h>
 
+#ifdef __APPLE__
+#include "macos_file.h"
+#endif
+
 namespace foo_reverser {
 namespace {
 
@@ -159,6 +163,25 @@ bool is_folder(const t_filestats2& stats) {
     return stats.attrib_valid(t_filestats2::attr_folder) && stats.is_folder();
 }
 
+#ifdef __APPLE__
+// Resolve the SDK's compact home path before inspecting the actual volume.
+// /Volumes alone says nothing about network access (USB/APFS also mount there).
+// Follow symlinks like the SDK's file open; never open FIFOs or device nodes.
+bool macos_mounted_network(const char* path, abort_callback& abort) {
+    abort.check();
+    pfc::string8 native;
+    if (!foobar2000_io::extract_native_path_ex(path, native))
+        throw exception_io_data();
+    try {
+        const auto network = network_file::macos_volume_is_network(native.c_str());
+        abort.check();
+        return network;
+    } catch (const network_file::source_error& e) {
+        pfc::throw_exception_with_message<exception_io_data>(e.what());
+    }
+}
+#endif
+
 void apply_decoded_info(file_info& info, std::uint64_t frames, pcm::pcm_format format) {
     info.set_length(decoded_duration_seconds(frames, format.sample_rate));
     info.info_set_int("samplerate", format.sample_rate);
@@ -180,7 +203,7 @@ void publish_duration_hint(const char* virtual_path, t_uint32 subsong,
     try {
         file_info_impl info;
         info.copy(source_info);
-        ensure_source_title(info, source_path);
+        ensure_source_title(info, source_path, native_path_style);
         info.info_remove("MD5");
         info.info_set("reversed", "yes");
         apply_decoded_info(info, frames, format);
@@ -245,7 +268,7 @@ public:
 
         redirect_guard guard;
         try {
-            source_ = get_source_path(path);
+            source_ = get_source_path(path, native_path_style);
             virtual_path_ = path;
         } catch (const std::invalid_argument& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());
@@ -274,6 +297,14 @@ public:
         // On current SDKs attr_network without attr_remote also identifies
         // a mapped network drive. Never treat an ambiguous remote drive as
         // a network share based solely on the remote flag.
+#ifdef __APPLE__
+        const bool mounted_network = macos_mounted_network(source_.c_str(), abort);
+        const bool fs_remote = filesystem::g_is_remote(source_.c_str());
+        const auto stats = filesystem::g_get_stats2(source_.c_str(), file_stats_flags, abort);
+        const auto access = network_file::classify_macos(mounted_network,
+            fs_remote || (stats.attrib_valid(t_filestats2::attr_remote) && stats.is_remote()),
+            stats.attrib_valid(t_filestats2::attr_network) && stats.is_set(t_filestats2::attr_network));
+#else
         const bool unc = is_unc_source_path(source_);
         const bool fs_remote = filesystem::g_is_remote(source_.c_str());
         if (!unc && fs_remote) throw exception_io_object_is_remote();
@@ -281,6 +312,7 @@ public:
         const auto access = network_file::classify(unc,
             fs_remote || (stats.attrib_valid(t_filestats2::attr_remote) && stats.is_remote()),
             stats.attrib_valid(t_filestats2::attr_network) && stats.is_set(t_filestats2::attr_network));
+#endif
         if (access == network_file::access::unsupported_remote)
             throw exception_io_object_is_remote();
         if (!stats.haveSize() || is_folder(stats)) {
@@ -339,7 +371,7 @@ public:
 
         // The virtual URL is not a useful display filename. Supply a title
         // for untagged sources without changing real tags or writing a file.
-        ensure_source_title(info, source_);
+        ensure_source_title(info, source_, native_path_style);
 
         // A checksum of the FORWARD PCM is no longer valid for reversed PCM.
         // Keep source metadata and codec info; do not write to the source file.
@@ -415,7 +447,7 @@ public:
         // Allocate/copy the metadata before publishing any completed cache.
         std::shared_ptr<const file_info_impl> pending_info;
         if (http_source_ || network_handle_) {
-            ensure_source_title(info, source_);
+            ensure_source_title(info, source_, native_path_style);
             info.info_remove("MD5");
             info.info_set("reversed", "yes");
             pending_info = std::make_shared<file_info_impl>(info);
@@ -519,7 +551,16 @@ private:
     t_filestats2 verify_network_file(abort_callback& abort) {
         try {
             abort.check();
+#ifdef __APPLE__
+            // Revalidate regular file and mount on both sides of decoding.
+            const bool mounted_network = macos_mounted_network(source_.c_str(), abort);
+#endif
             auto stats = filesystem::g_get_stats2(source_.c_str(), file_stats_flags, abort);
+#ifdef __APPLE__
+            if (!mounted_network && !(stats.attrib_valid(t_filestats2::attr_network) &&
+                                      stats.is_set(t_filestats2::attr_network)))
+                throw network_file::source_error("Reverse Player: network volume changed during preparation");
+#endif
             if (is_folder(stats)) throw network_file::source_error("Reverse Player: network file became a folder");
             const auto path_info = network_identity(stats);
             const auto handle_info = network_identity(network_handle_, abort);

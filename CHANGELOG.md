@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Prepare experimental macOS support (Intel and Apple Silicon) using the existing PCM, HTTP, playlist and decoder logic with native macOS file paths and mounted-volume checks.
+- Add native Cocoa preferences backed by the existing configStore keys, with immediately applied settings, labeled controls and reset.
+- Add an Xcode 26 universal build, native macOS optimized and diagnostic core/filesystem tests, architecture-checked bundle packaging and combined Windows/macOS CI artifacts. Final versioned artifacts are manually requested and never published automatically. In-foobar2000 macOS and VoiceOver integration remain unverified.
+
 - Add experimental Windows ARM64EC build, architecture-checked package layout and native core-test CI job. In-foobar2000 integration on Arm remains unverified.
 
 - Configure independent base names for new playlists and the dedicated playlist; both default to Reversed and existing dedicated settings are preserved.

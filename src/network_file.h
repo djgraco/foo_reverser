@@ -17,6 +17,13 @@ constexpr access classify(bool unc, bool remote, bool network) noexcept {
     return network ? access::share : access::local;
 }
 
+// An actual mounted remote filesystem is not a streaming URI. SDK
+// attrs can be absent (or false) on Unix; mount flags are authoritative.
+constexpr access classify_macos(bool mounted_network, bool remote, bool network) noexcept {
+    if (mounted_network || network) return access::share;
+    return remote ? access::unsupported_remote : access::local;
+}
+
 struct identity {
     std::optional<std::uint64_t> size;
     std::optional<std::uint64_t> modified;

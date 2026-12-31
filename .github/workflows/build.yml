@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional version tag (e.g. v1.1) for a final artifact; never publishes a release'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -64,3 +69,95 @@ jobs:
           if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Expected an ARM64 runner.' }
           & ./arm64ec-tests/reverse_pcm_tests.exe
           if ($LASTEXITCODE -ne 0) { throw 'ARM64EC core tests failed.' }
+
+  macos-tests:
+    needs: sanitizers
+    name: macOS native core tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            arch: x86_64
+          - runner: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Native optimized tests, ASan/UBSan and leaks
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          bash scripts/test_macos.sh
+
+  macos-build:
+    needs: macos-tests
+    name: Build universal macOS component
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build, sign and package
+        shell: bash
+        run: |
+          python3 -m unittest discover -s tests -p 'test_package*.py'
+          bash scripts/build_macos.sh
+      - name: Upload macOS test package
+        uses: actions/upload-artifact@v7
+        with:
+          name: foo_reverser-macos-component
+          path: |
+            dist/foo_reverser-mac.fb2k-component
+            dist/foo_reverser-mac.fb2k-component.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  combined:
+    needs: [build, arm64ec-tests, macos-build, macos-tests, sanitizers]
+    name: Combine tested Windows and macOS packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact tested source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download Windows ZIP
+        uses: actions/download-artifact@v7
+        with:
+          name: foo_reverser-component
+          path: platform-packages/windows
+      - name: Download macOS ZIP
+        uses: actions/download-artifact@v7
+        with:
+          name: foo_reverser-macos-component
+          path: platform-packages/macos
+      - name: Verify and combine packages
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_package*.py'
+          args=()
+          if [[ -n "$RELEASE_TAG" ]]; then args+=(--release-tag "$RELEASE_TAG"); fi
+          python3 -m scripts.package_macos merge \
+            --windows platform-packages/windows/foo_reverser.fb2k-component \
+            --mac platform-packages/macos/foo_reverser-mac.fb2k-component \
+            "${args[@]}"
+      - name: Upload combined package for manual publication
+        uses: actions/upload-artifact@v7
+        with:
+          name: foo_reverser-all-platforms
+          path: dist/combined/*
+          if-no-files-found: error
+          retention-days: 14

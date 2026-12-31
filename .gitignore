@@ -6,3 +6,6 @@
 *.user
 *.suo
 *.VC.db
+/foo_reverser.xcodeproj/xcuserdata/
+/foo_reverser.xcworkspace/xcuserdata/
+*.xcuserstate

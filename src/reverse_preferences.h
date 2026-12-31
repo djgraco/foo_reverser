@@ -60,4 +60,10 @@ bool get_reverse_playlist_order();
 playlist_destination_mode get_playlist_destination_mode();
 playlist_name_settings get_playlist_names();
 
+// Both native preference UIs use the same persistent configStore keys.
+void set_reverse_playlist_order(bool value);
+void set_playlist_destination_mode(playlist_destination_mode value);
+void set_new_playlist_name(const std::string& value);
+void set_dedicated_playlist_name(const std::string& value);
+
 } // namespace foo_reverser

@@ -14,6 +14,15 @@ namespace foo_reverser {
 inline constexpr std::string_view reverse_scheme = "reverser://";
 inline constexpr std::string_view local_file_scheme = "file://";
 
+// The canonical path belongs to the platform that will open it. Keep the
+// portable Windows fixtures explicit and never reinterpret a foreign path.
+enum class path_style { windows, macos };
+#if defined(__APPLE__)
+inline constexpr auto native_path_style = path_style::macos;
+#else
+inline constexpr auto native_path_style = path_style::windows;
+#endif
+
 inline bool is_reverse_path(std::string_view path) noexcept {
     return path.starts_with(reverse_scheme);
 }
@@ -76,11 +85,37 @@ inline bool is_windows_file_source(std::string_view path) noexcept {
     return is_local_source_path(path) || is_unc_source_path(path);
 }
 
+// SDK filesystem.cpp compactHomeDir()/expandHomeDir() use file://~/...
+// as well as file:///absolute/path. The payload is a native filename, NOT
+// a percent-encoded RFC file URI. No I/O takes place during menu validation.
+inline bool is_macos_file_source(std::string_view path) noexcept {
+    if (!path.starts_with(local_file_scheme) ||
+        path.find('\0') != std::string_view::npos) return false;
+    auto name = path.substr(local_file_scheme.size());
+    if (name.starts_with("~/")) name.remove_prefix(1);
+    if (!name.starts_with('/') || name.starts_with("//") ||
+        name.size() <= 1 || name.ends_with('/')) return false;
+    // Reject dot components and ambiguous empty segments, including roots.
+    name.remove_prefix(1);
+    while (!name.empty()) {
+        const auto end = name.find('/');
+        const auto part = name.substr(0, end);
+        if (part.empty() || part == "." || part == "..") return false;
+        if (end == std::string_view::npos) return true;
+        name.remove_prefix(end + 1);
+    }
+    return false;
+}
+
+inline bool is_file_source(std::string_view path, path_style style) noexcept {
+    return style == path_style::macos ? is_macos_file_source(path) : is_windows_file_source(path);
+}
+
 // Hex-encode the exact UTF-8 bytes of the canonical source path. The virtual
 // URL has no source extension, nested separators, spaces or ambiguous escapes.
 // Subsong IDs are carried separately by foobar2000's playable_location.
-inline std::string make_reverse_path(std::string_view source) {
-    if (!is_windows_file_source(source) && !http::is_file_url(source)) {
+inline std::string make_reverse_path(std::string_view source, path_style style = path_style::windows) {
+    if (!is_file_source(source, style) && !http::is_file_url(source)) {
         throw std::invalid_argument("Reverse Player requires a local or network file, or HTTP/HTTPS file URL");
     }
 
@@ -105,7 +140,7 @@ inline int hex_value(char c) noexcept {
     return -1;
 }
 
-inline std::string get_source_path(std::string_view path) {
+inline std::string get_source_path(std::string_view path, path_style style = path_style::windows) {
     if (!is_reverse_path(path)) {
         throw std::invalid_argument("Invalid Reverse Player path");
     }
@@ -123,21 +158,21 @@ inline std::string get_source_path(std::string_view path) {
         }
         source.push_back(static_cast<char>(static_cast<unsigned char>((high << 4) | low)));
     }
-    if (!is_windows_file_source(source) && !http::is_file_url(source)) {
+    if (!is_file_source(source, style) && !http::is_file_url(source)) {
         throw std::invalid_argument("Reverse Player requires a local or network file, or HTTP/HTTPS file URL");
     }
     return source;
 }
 
 // source is the decoded canonical UTF-8 path, not the virtual hex URL.
-// Both Windows separator forms are accepted; keep the extension and the
+// Windows accepts both separator forms; on macOS a backslash is literal. Keep the
 // original filename bytes, including spaces and non-ASCII characters.
-inline std::string_view source_filename(std::string_view source) noexcept {
+inline std::string_view source_filename(std::string_view source, path_style style = path_style::windows) noexcept {
     if (http::is_source(source)) {
         const auto name = http::filename(source);
         return name.empty() ? std::string_view("HTTP audio") : name;
     }
-    const auto separator = source.find_last_of("\\/");
+    const auto separator = style == path_style::macos ? source.find_last_of('/') : source.find_last_of("\\/");
     return separator == std::string_view::npos ? source : source.substr(separator + 1);
 }
 
@@ -145,13 +180,13 @@ inline std::string_view source_filename(std::string_view source) noexcept {
 // Works with the SDK's file_info and the portable test metadata fixture.
 // Existing (including multiple) title values and all other tags are kept.
 template <typename Info>
-void ensure_source_title(Info& info, std::string_view source) {
+void ensure_source_title(Info& info, std::string_view source, path_style style = path_style::windows) {
     const auto count = info.meta_get_count_by_name("TITLE");
     for (std::size_t i = 0; i < count; ++i) {
         const auto* value = info.meta_get("TITLE", i);
         if (value && *value) return;
     }
-    const auto name = source_filename(source);
+    const auto name = source_filename(source, style);
     if (!name.empty()) {
         info.meta_set_ex("TITLE", 5, name.data(), name.size());
     }
@@ -165,18 +200,20 @@ struct reverse_location {
     std::uint32_t subsong;
 };
 
-inline reverse_location toggle_reverse_location(std::string_view path, std::uint32_t subsong) {
+inline reverse_location toggle_reverse_location(std::string_view path, std::uint32_t subsong,
+                                               path_style style = path_style::windows) {
     const bool reversed = is_reverse_path(path);
-    auto source = reversed ? get_source_path(path) : std::string(path);
+    auto source = reversed ? get_source_path(path, style) : std::string(path);
     if (http::is_source(source) && subsong != 0)
         throw std::invalid_argument("Reverse Player supports only single-subsong HTTP files");
-    return {reversed ? std::move(source) : make_reverse_path(source), subsong};
+    return {reversed ? std::move(source) : make_reverse_path(source, style), subsong};
 }
 
 // For quick menu availability checks only; exact URL validation is performed
 // by toggle_reverse_location() before any playlist is created.
-inline bool can_toggle_location(std::string_view path, std::uint32_t subsong = 0) noexcept {
-    return is_windows_file_source(path) || (subsong == 0 && http::is_file_url(path)) || is_reverse_path(path);
+inline bool can_toggle_location(std::string_view path, std::uint32_t subsong = 0,
+                                path_style style = path_style::windows) noexcept {
+    return is_file_source(path, style) || (subsong == 0 && http::is_file_url(path)) || is_reverse_path(path);
 }
 
 // The configured order only changes the mapping from destination index to

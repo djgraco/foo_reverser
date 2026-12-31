@@ -699,6 +699,59 @@ void test_network_file_policy() {
     check_unchanged(large, large);
 }
 
+void test_macos_paths() {
+    constexpr auto mac = path_style::macos;
+    const std::array<std::pair<std::string, std::string>, 6> sources{{
+        {"file:///Users/listener/Music/Track.flac", "Track.flac"},
+        {"file://~/Music/Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.wav", "Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.wav"},
+        {"file:///Volumes/USB/track #1%2.mp3", "track #1%2.mp3"},
+        {"file:///Volumes/SMB/album/track.flac", "track.flac"},
+        {R"(file:///Users/me/Music/take\2.wav)", R"(take\2.wav)"},
+        {"file://~/recording", "recording"},
+    }};
+    for (const auto& [source, expected] : sources) {
+        require(is_macos_file_source(source) && !is_windows_file_source(source), "Mac path classification failed");
+        require(can_toggle_location(source, 7, mac), "Mac source menu disabled");
+        const auto location = toggle_reverse_location(source, 7, mac);
+        require(location.subsong == 7 && get_source_path(location.path, mac) == source,
+                "Mac source bytes/subsong changed");
+        const auto restored = toggle_reverse_location(location.path, 7, mac);
+        require(restored.path == source && restored.subsong == 7, "Mac reverse toggle not reversible");
+        require(source_filename(source, mac) == expected, "Mac filename fallback changed");
+        test_metadata meta;
+        ensure_source_title(meta, source, mac);
+        require(meta.tags["TITLE"] == std::vector<std::string>{expected}, "Mac TITLE fallback failed");
+        expect_throw<std::invalid_argument>([&] { (void)get_source_path(location.path); },
+                                            "Mac virtual location accepted on Windows");
+    }
+    const std::array<std::string, 14> invalid{{
+        "", "/Users/me/a.wav", "file://", "file:///", "file://~/",
+        "file://~other/music.wav", "file://a.wav", "file:///Users/me/",
+        "file://server/share/track.wav", "file:////server/share/track.wav",
+        "file:///Users/../a.wav", "file:///Users//a.wav", "smb://server/share/a.wav",
+        std::string("file:///a\0b", 11)
+    }};
+    for (const auto& path : invalid) {
+        require(!can_toggle_location(path, 0, mac), "Invalid Mac menu path accepted");
+        expect_throw<std::invalid_argument>([&] { (void)make_reverse_path(path, mac); },
+                                            "Invalid Mac path encoded");
+    }
+    for (const char* path : {R"(file://C:\Music\track.wav)", R"(file://\\server\share\track.wav)"}) {
+        require(!can_toggle_location(path, 0, mac), "Windows file accepted as Mac path");
+        expect_throw<std::invalid_argument>([&] { (void)get_source_path(make_reverse_path(path), mac); },
+                                            "Windows virtual location accepted on Mac");
+    }
+    const auto http = "https://example.test/recording.ogg?token=abc";
+    require(toggle_reverse_location(make_reverse_path(http, mac), 0, mac).path == http,
+            "HTTP path changed on Mac");
+    using namespace network_file;
+    require(classify_macos(false, false, false) == access::local, "Local Mac mount misclassified");
+    require(classify_macos(true, false, false) == access::share, "Mounted share rejected with old SDK flags");
+    require(classify_macos(true, true, true) == access::share, "Network Mac mount rejected");
+    require(classify_macos(false, false, true) == access::share, "SDK network flag ignored");
+    require(classify_macos(false, true, false) == access::unsupported_remote, "Remote stream accepted");
+}
+
 void test_http_sources() {
     using namespace foo_reverser::http;
     for (const auto url : {"http://example.test/t.wav", "HTTPS://example.test:443/f%20x.FLAC?secret=1",
@@ -1311,6 +1364,8 @@ void run_reverse_stream_tests() {
     test_replace_selection();
     test_paths();
     test_network_paths();
+    test_macos_paths();
+    std::cout << "Mac path, filename, subsong, HTTP and mount classification tests passed\n";
     test_network_file_policy();
     test_http_sources();
     test_http_download();

@@ -1,0 +1,48 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 54;
+	objects = {
+		E098CBED856F59C69A1B640D = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "src/component.cpp"; sourceTree = "<group>"; };
+		3AF5DCFE3CE04CDE4B5D7ED4 = { isa = PBXBuildFile; fileRef = E098CBED856F59C69A1B640D; };
+		B26D9923CAB7CF959668AFF5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "src/reverse_input.cpp"; sourceTree = "<group>"; };
+		937B8D7F1D4FC4EBCC0BE460 = { isa = PBXBuildFile; fileRef = B26D9923CAB7CF959668AFF5; };
+		C1795E583ED6EAC1BC66BD5D = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "src/reverse_contextmenu.cpp"; sourceTree = "<group>"; };
+		54130B56F610A4BFFCAB942B = { isa = PBXBuildFile; fileRef = C1795E583ED6EAC1BC66BD5D; };
+		B3162F486ECDA3B083E0E340 = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "src/sdk_pcm_cache.cpp"; sourceTree = "<group>"; };
+		98203399D850FDE5D9A92EEB = { isa = PBXBuildFile; fileRef = B3162F486ECDA3B083E0E340; };
+		547DCA0B8B62E1A2EF2B6526 = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = "src/reverse_preferences.cpp"; sourceTree = "<group>"; };
+		968A41740B98078E153771B0 = { isa = PBXBuildFile; fileRef = 547DCA0B8B62E1A2EF2B6526; };
+		11CC919FA5FC0A1D915DCCDF = { isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = "src/reverse_preferences_mac.mm"; sourceTree = "<group>"; };
+		F5453CF7466D401057E65544 = { isa = PBXBuildFile; fileRef = 11CC919FA5FC0A1D915DCCDF; };
+		79B190240BF348E8B02CD1A8 = { isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libfoobar2000_component_client.a"; path = "libfoobar2000_component_client.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D9D7C27FC792B74E2C99C812 = { isa = PBXBuildFile; fileRef = 79B190240BF348E8B02CD1A8; };
+		83401F9D9557ACD0787B35DB = { isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libshared.a"; path = "libshared.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B28A4F29A07E49B88BA5D1AA = { isa = PBXBuildFile; fileRef = 83401F9D9557ACD0787B35DB; };
+		01B70EA3F6203213DF26F266 = { isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libfoobar2000_SDK.a"; path = "libfoobar2000_SDK.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		456069B2BE0A7C02A9145DF0 = { isa = PBXBuildFile; fileRef = 01B70EA3F6203213DF26F266; };
+		38CA6B1E01BE4671850FCB7C = { isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libfoobar2000_SDK_helpers.a"; path = "libfoobar2000_SDK_helpers.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		38228133DF77AD1DB1F15D89 = { isa = PBXBuildFile; fileRef = 38CA6B1E01BE4671850FCB7C; };
+		26A54B06C955F9DA2E79D658 = { isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libpfc.a"; path = "libpfc.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF93EAC2DF0877C3E480586C = { isa = PBXBuildFile; fileRef = 26A54B06C955F9DA2E79D658; };
+		7520E26341271605202522BA = { isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Cocoa.framework"; path = "System/Library/Frameworks/Cocoa.framework"; sourceTree = SDKROOT; };
+		BFECBDB75CF51EAE147BA79C = { isa = PBXBuildFile; fileRef = 7520E26341271605202522BA; };
+		4350150A0825B969EA31075B = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = foo_reverser.component; sourceTree = BUILT_PRODUCTS_DIR; };
+		E53B6BE29612F83FA435E67E = { isa = PBXGroup; children = (4350150A0825B969EA31075B,); name = Products; sourceTree = "<group>"; };
+		37EC00763F4A279A4343DEAA = { isa = PBXGroup; children = (79B190240BF348E8B02CD1A8, 83401F9D9557ACD0787B35DB, 01B70EA3F6203213DF26F266, 38CA6B1E01BE4671850FCB7C, 26A54B06C955F9DA2E79D658, 7520E26341271605202522BA,); name = Frameworks; sourceTree = "<group>"; };
+		364B266475FF4447B1862D37 = { isa = PBXGroup; children = (E098CBED856F59C69A1B640D, B26D9923CAB7CF959668AFF5, C1795E583ED6EAC1BC66BD5D, B3162F486ECDA3B083E0E340, 547DCA0B8B62E1A2EF2B6526, 11CC919FA5FC0A1D915DCCDF, 37EC00763F4A279A4343DEAA, E53B6BE29612F83FA435E67E,); sourceTree = "<group>"; };
+		4CB5B3C520B75F73AE7DB351 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (3AF5DCFE3CE04CDE4B5D7ED4, 937B8D7F1D4FC4EBCC0BE460, 54130B56F610A4BFFCAB942B, 98203399D850FDE5D9A92EEB, 968A41740B98078E153771B0, F5453CF7466D401057E65544,); runOnlyForDeploymentPostprocessing = 0; };
+		92CD7C8AFA1886089A79C738 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (D9D7C27FC792B74E2C99C812, B28A4F29A07E49B88BA5D1AA, 456069B2BE0A7C02A9145DF0, 38228133DF77AD1DB1F15D89, BF93EAC2DF0877C3E480586C, BFECBDB75CF51EAE147BA79C,); runOnlyForDeploymentPostprocessing = 0; };
+		6A456253D04EF34CA1512B2C = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		70559B5E3401C3AA5CE10705 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2600; }; buildConfigurationList = F548FF0B37C00E99E394BBC2; compatibilityVersion = "Xcode 12.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = 364B266475FF4447B1862D37; productRefGroup = E53B6BE29612F83FA435E67E; projectDirPath = ""; projectRoot = ""; targets = (2BEE237D42E2445FA78A2F69,); };
+		2BEE237D42E2445FA78A2F69 = { isa = PBXNativeTarget; buildConfigurationList = 86D1DE6A0D60E2874DE3DD52; buildPhases = (4CB5B3C520B75F73AE7DB351, 92CD7C8AFA1886089A79C738, 6A456253D04EF34CA1512B2C,); buildRules = (); dependencies = (); name = foo_reverser; productName = foo_reverser; productReference = 4350150A0825B969EA31075B; productType = "com.apple.product-type.bundle"; };
+		45EAE54041E33526227F04DB = { isa = XCBuildConfiguration; buildSettings = { CLANG_CXX_LANGUAGE_STANDARD = "gnu++20"; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_MODULES = YES; MACOSX_DEPLOYMENT_TARGET = 11.0; SDKROOT = macosx; ARCHS = (arm64, x86_64,); ONLY_ACTIVE_ARCH = NO; HEADER_SEARCH_PATHS = ("$(SRCROOT)/sdk", "$(SRCROOT)/sdk/foobar2000",); GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR; GCC_WARN_UNUSED_VARIABLE = YES; CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE; GCC_OPTIMIZATION_LEVEL = 0; GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)",); }; name = Debug; };
+		4E7005CAFD00EF5154F31CCF = { isa = XCBuildConfiguration; buildSettings = { CLANG_CXX_LANGUAGE_STANDARD = "gnu++20"; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_MODULES = YES; MACOSX_DEPLOYMENT_TARGET = 11.0; SDKROOT = macosx; ARCHS = (arm64, x86_64,); ONLY_ACTIVE_ARCH = NO; HEADER_SEARCH_PATHS = ("$(SRCROOT)/sdk", "$(SRCROOT)/sdk/foobar2000",); GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR; GCC_WARN_UNUSED_VARIABLE = YES; CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE; GCC_OPTIMIZATION_LEVEL = 3; GCC_PREPROCESSOR_DEFINITIONS = ("NDEBUG=1", "$(inherited)",); }; name = Release; };
+		F548FF0B37C00E99E394BBC2 = { isa = XCConfigurationList; buildConfigurations = (45EAE54041E33526227F04DB, 4E7005CAFD00EF5154F31CCF,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		31FD4F0EE2772FC5CDA85B41 = { isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.01; PRODUCT_BUNDLE_IDENTIFIER = "com.djgraco.foo-reverser"; PRODUCT_NAME = "$(TARGET_NAME)"; WRAPPER_EXTENSION = component; DEAD_CODE_STRIPPING = YES; SKIP_INSTALL = YES; }; name = Debug; };
+		73272384ADC375EC90C540EF = { isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = YES; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.01; PRODUCT_BUNDLE_IDENTIFIER = "com.djgraco.foo-reverser"; PRODUCT_NAME = "$(TARGET_NAME)"; WRAPPER_EXTENSION = component; DEAD_CODE_STRIPPING = YES; SKIP_INSTALL = YES; }; name = Release; };
+		86D1DE6A0D60E2874DE3DD52 = { isa = XCConfigurationList; buildConfigurations = (31FD4F0EE2772FC5CDA85B41, 73272384ADC375EC90C540EF,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = 70559B5E3401C3AA5CE10705;
+}
