@@ -24,7 +24,6 @@ constexpr GUID reverse_menu_group_guid = {0x573e1dcd, 0x313d, 0x49de, {0x8f, 0x8
 
 static contextmenu_group_popup_factory reverse_menu_group(
     reverse_menu_group_guid, contextmenu_groups::utilities, "Reverse Player");
-constexpr char new_playlist_base_name[] = "Reversed";
 constexpr char dedicated_playlist_key[] = "foo_reverser.dedicated_playlist_guid";
 
 std::string next_playlist_name(playlist_manager& playlists, const char* playlist_base_name) {
@@ -65,8 +64,8 @@ destination_playlist choose_destination(playlist_manager_v5& playlists,
 
     // The preference controls the name only when making a destination;
     // an existing dedicated playlist is never renamed or adopted by name.
-    const std::string base_name = reuse ? get_dedicated_playlist_name() : std::string(new_playlist_base_name);
-    const auto name = next_playlist_name(playlists, base_name.c_str());
+    const auto names = get_playlist_names();
+    const auto name = next_playlist_name(playlists, names.for_destination(mode).c_str());
     const auto index = playlists.create_playlist(name.c_str(), SIZE_MAX, SIZE_MAX);
     if (index == SIZE_MAX) throw std::runtime_error("Could not create a Reverse Player playlist");
     if (reuse) {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Configure independent base names for new playlists and the dedicated playlist; both default to Reversed and existing dedicated settings are preserved.
+- Improve native preferences accessibility: separate labels and keyboard access keys for the name fields, without an unrelated dialog description.
+
 - Added support for files on network shares (UNC paths).
 - Added source-change checks when preparing audio from network shares.
 - Support bounded HTTP/HTTPS file snapshots: download the full validated response to temporary local storage before audio decoding; reject live, incomplete and unbounded responses.

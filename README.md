@@ -25,9 +25,10 @@ To export reversed audio, select the reversed tracks and use foobar2000's Conver
 
 Open **Preferences > Tools > Reverse Player**.
 
-- **Create a new playlist** — creates a separate playlist named Reversed.
+- **Create a new playlist** — creates a separate playlist using **New playlist name** (default: Reversed).
 - **Append to a dedicated playlist** — adds reversed tracks to a reusable playlist.
-- **Dedicated playlist name** — specifies the name of the dedicated playlist.
+- **New playlist name** — sets the base name for each separate new playlist.
+- **Dedicated playlist name** — sets the base name when creating or recreating a dedicated playlist, including the fallback for Reverse in place. Both name fields are independent, always editable, and default to Reversed.
 - **Reverse track order** — also reverses the order of the selected tracks.
 
 Under **Preferences > Advanced > Tools > Reverse Player**, set **Maximum RAM cache size (MiB)** per decoding instance. The default is 64 MiB; 0 uses temporary disk storage only.

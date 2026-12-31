@@ -39,6 +39,11 @@ void expect_throw(F&& f, const char* message) {
 }
 
 void test_playlist_destination_preferences() {
+    require(std::string_view(default_new_playlist_name) == "Reversed", "Wrong default new playlist name");
+    require(normalize_new_playlist_name("") == "Reversed", "Empty new playlist name must use default");
+    require(normalize_new_playlist_name(" \t\r\n") == "Reversed", "Whitespace-only new playlist name must use default");
+    require(normalize_new_playlist_name(" New reverse mixes ") == " New reverse mixes ",
+            "Custom new playlist name changed");
     require(std::string_view(default_dedicated_playlist_name) == "Reversed", "Wrong default dedicated playlist name");
     require(normalize_dedicated_playlist_name("") == "Reversed", "Empty playlist name must use default");
     require(normalize_dedicated_playlist_name(" \t\r\n") == "Reversed", "Whitespace-only name must use default");
@@ -47,6 +52,42 @@ void test_playlist_destination_preferences() {
     const std::string utf8_name = "Nagrania odwr\xc3\xb3" "cone";
     require(normalize_dedicated_playlist_name(utf8_name) == utf8_name, "UTF-8 playlist name changed");
     require(normalize_dedicated_playlist_name(" Reversed ") == " Reversed ", "Non-empty name must be preserved");
+    require(normalize_new_playlist_name(utf8_name) == utf8_name, "UTF-8 new playlist name changed");
+
+    // Fresh settings and migration from a previously customized dedicated
+    // name: the new key starts at Reversed, without copying the old name.
+    const playlist_name_settings defaults;
+    require(defaults.new_playlist == "Reversed" && defaults.dedicated_playlist == "Reversed",
+            "Playlist defaults changed");
+    playlist_name_settings migrated{default_new_playlist_name, "My dedicated playlist"};
+    migrated.normalize();
+    require(migrated.new_playlist == "Reversed" && migrated.dedicated_playlist == "My dedicated playlist",
+            "Existing dedicated name lost or copied into new name");
+    require(migrated != defaults, "Changed dedicated name was not detected");
+    auto pending = migrated;
+    pending.new_playlist = utf8_name;
+    require(pending != migrated && pending.dedicated_playlist == migrated.dedicated_playlist,
+            "Changing the new name affected the dedicated name");
+    const auto ordinary_new = plan_reverse_command(reverse_command::reverse, playlist_destination_mode::create_new);
+    const auto ordinary_dedicated = plan_reverse_command(reverse_command::reverse, playlist_destination_mode::append_dedicated);
+    const auto fallback = plan_reverse_command(reverse_command::reverse_in_place, playlist_destination_mode::create_new);
+    require(pending.for_destination(ordinary_new.insertion_destination) == utf8_name,
+            "New-playlist mode did not select the new name");
+    require(pending.for_destination(ordinary_dedicated.insertion_destination) == "My dedicated playlist",
+            "Append mode did not select the dedicated name");
+    require(pending.for_destination(fallback.insertion_destination) == "My dedicated playlist",
+            "In-place fallback accidentally selected the new name");
+    pending.dedicated_playlist = " \t";
+    pending.normalize();
+    require(pending.new_playlist == utf8_name && pending.dedicated_playlist == "Reversed",
+            "Blank dedicated name changed the new name");
+    pending = {" \t", "Custom dedicated"};
+    pending.normalize();
+    require(pending.new_playlist == "Reversed" && pending.dedicated_playlist == "Custom dedicated",
+            "Blank new name changed the dedicated name");
+    pending = {};
+    require(pending == defaults, "Reset failed to restore both default names");
+    require(migrated.dedicated_playlist == "My dedicated playlist", "Pending reset changed applied settings");
     require(default_playlist_destination_mode == playlist_destination_mode::create_new,
             "The default destination must preserve the existing behavior");
     require(playlist_destination_mode_from_config(0) == playlist_destination_mode::create_new,

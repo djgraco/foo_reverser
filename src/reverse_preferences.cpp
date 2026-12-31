@@ -14,6 +14,7 @@ namespace {
 // Preferences checkbox, so existing profiles retain their value.
 constexpr char reverse_order_key[] = "foo_reverser.reverse_playlist_order";
 constexpr char destination_mode_key[] = "foo_reverser.playlist_destination_mode";
+constexpr char new_name_key[] = "foo_reverser.new_playlist_name";
 constexpr char dedicated_name_key[] = "foo_reverser.dedicated_playlist_name";
 constexpr GUID preferences_page_guid = {
     0x10cc99c7, 0xe845, 0x4831, {0xa2, 0xa7, 0x04, 0x16, 0x34, 0x90, 0x3b, 0x27}};
@@ -26,6 +27,10 @@ void set_playlist_destination_mode(playlist_destination_mode value) {
     fb2k::configStore::get()->setConfigInt(destination_mode_key, static_cast<std::int64_t>(value));
 }
 
+void set_new_playlist_name(const std::string& value) {
+    fb2k::configStore::get()->setConfigString(new_name_key, value.c_str());
+}
+
 void set_dedicated_playlist_name(const std::string& value) {
     fb2k::configStore::get()->setConfigString(dedicated_name_key, value.c_str());
 }
@@ -35,7 +40,7 @@ public:
     reverse_preferences_instance(HWND parent, preferences_page_callback::ptr callback)
         : callback_(std::move(callback)), pending_order_(get_reverse_playlist_order()),
           pending_destination_(get_playlist_destination_mode()),
-          pending_name_(get_dedicated_playlist_name()) {
+          pending_names_(get_playlist_names()) {
         const auto created = CreateDialogParamW(core_api::get_my_instance(),
             MAKEINTRESOURCEW(IDD_REVERSE_PREFERENCES), parent, dialog_proc,
             reinterpret_cast<LPARAM>(this));
@@ -61,14 +66,14 @@ public:
         t_uint32 state = preferences_state::resettable | preferences_state::dark_mode_supported;
         if (pending_order_ != get_reverse_playlist_order() ||
             pending_destination_ != get_playlist_destination_mode() ||
-            pending_name_ != get_dedicated_playlist_name()) state |= preferences_state::changed;
+            pending_names_ != get_playlist_names()) state |= preferences_state::changed;
         return state;
     }
 
     HWND get_wnd() override { return window_; }
 
     void apply() override {
-        pending_name_ = normalize_dedicated_playlist_name(pending_name_);
+        pending_names_.normalize();
         {
             // Commit the changed settings together.
             const auto transaction = fb2k::configStore::get()->acquireTransactionScope();
@@ -76,9 +81,15 @@ public:
             if (pending_destination_ != get_playlist_destination_mode()) {
                 set_playlist_destination_mode(pending_destination_);
             }
-            if (pending_name_ != get_dedicated_playlist_name()) set_dedicated_playlist_name(pending_name_);
+            const auto applied_names = get_playlist_names();
+            if (pending_names_.new_playlist != applied_names.new_playlist) {
+                set_new_playlist_name(pending_names_.new_playlist);
+            }
+            if (pending_names_.dedicated_playlist != applied_names.dedicated_playlist) {
+                set_dedicated_playlist_name(pending_names_.dedicated_playlist);
+            }
         }
-        // Show the actual applied name if the user left it blank.
+        // Show the actual applied names if the user left either one blank.
         update_controls();
         notify_state_changed();
     }
@@ -87,7 +98,7 @@ public:
         // Reset changes pending controls only; the user can still Cancel.
         pending_order_ = default_reverse_playlist_order;
         pending_destination_ = default_playlist_destination_mode;
-        pending_name_ = default_dedicated_playlist_name;
+        pending_names_ = {};
         update_controls();
         notify_state_changed();
     }
@@ -103,7 +114,8 @@ private:
         CheckRadioButton(window_, IDC_DESTINATION_CREATE_NEW, IDC_DESTINATION_APPEND,
             pending_destination_ == playlist_destination_mode::append_dedicated
                 ? IDC_DESTINATION_APPEND : IDC_DESTINATION_CREATE_NEW);
-        uSetDlgItemText(window_, IDC_DEDICATED_NAME, pending_name_.c_str());
+        uSetDlgItemText(window_, IDC_NEW_NAME, pending_names_.new_playlist.c_str());
+        uSetDlgItemText(window_, IDC_DEDICATED_NAME, pending_names_.dedicated_playlist.c_str());
     }
 
     void notify_state_changed() const {
@@ -127,11 +139,13 @@ private:
         if (message == WM_COMMAND && !self->updating_controls_ && lparam != 0) {
             const auto id = LOWORD(wparam);
             const auto notification = HIWORD(wparam);
-            if (id == IDC_DEDICATED_NAME && notification == EN_CHANGE &&
+            if ((id == IDC_NEW_NAME || id == IDC_DEDICATED_NAME) && notification == EN_CHANGE &&
                 reinterpret_cast<HWND>(lparam) == GetDlgItem(window, id)) {
                 const preferences_page_instance::ptr keepalive(self);
                 const auto text = uGetDlgItemText(window, id);
-                self->pending_name_ = text.c_str();
+                auto& name = id == IDC_NEW_NAME ? self->pending_names_.new_playlist
+                                               : self->pending_names_.dedicated_playlist;
+                name = text.c_str();
                 self->notify_state_changed();
                 return TRUE;
             }
@@ -163,7 +177,7 @@ private:
     const preferences_page_callback::ptr callback_;
     bool pending_order_;
     playlist_destination_mode pending_destination_;
-    std::string pending_name_;
+    playlist_name_settings pending_names_;
     bool updating_controls_ = false;
     HWND window_ = nullptr;
     fb2k::CCoreDarkModeHooks dark_mode_;
@@ -195,10 +209,13 @@ playlist_destination_mode get_playlist_destination_mode() {
             static_cast<std::int64_t>(default_playlist_destination_mode)));
 }
 
-std::string get_dedicated_playlist_name() {
-    const auto value = fb2k::configStore::get()->getConfigString(dedicated_name_key,
+playlist_name_settings get_playlist_names() {
+    const auto config = fb2k::configStore::get();
+    const auto new_name = config->getConfigString(new_name_key, default_new_playlist_name);
+    const auto dedicated_name = config->getConfigString(dedicated_name_key,
         default_dedicated_playlist_name);
-    return normalize_dedicated_playlist_name(value->c_str());
+    return {normalize_new_playlist_name(new_name->c_str()),
+            normalize_dedicated_playlist_name(dedicated_name->c_str())};
 }
 
 } // namespace foo_reverser
