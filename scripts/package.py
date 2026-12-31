@@ -81,18 +81,83 @@ def write_file(zf: zipfile.ZipFile, path: Path, info: zipfile.ZipInfo) -> None:
         shutil.copyfileobj(source, dest)
 
 
-def verify_machine(path: Path, expected: int) -> None:
+def read_at(fp, offset: int, size: int) -> bytes:
+    fp.seek(offset)
+    data = fp.read(size)
+    if len(data) != size:
+        raise ValueError(f"{fp.name}: truncated PE structure")
+    return data
+
+
+def has_arm64ec_metadata(fp, pe_offset: int) -> bool:
+    # ARM64EC linked images use the AMD64 machine value (0x8664), not
+    # the ARM64EC object-file machine value (0xA641). Distinguish an
+    # ordinary AMD64 image from a hybrid image via its CHPE metadata.
+    coff = read_at(fp, pe_offset + 4, 20)
+    section_count, = struct.unpack_from("<H", coff, 2)
+    optional_size, = struct.unpack_from("<H", coff, 16)
+    optional_offset = pe_offset + 24
+    optional = read_at(fp, optional_offset, optional_size)
+    if len(optional) < 112 or struct.unpack_from("<H", optional)[0] != 0x20B:
+        raise ValueError(f"{fp.name}: expected PE32+ optional header")
+
+    image_base, = struct.unpack_from("<Q", optional, 24)
+    directories, = struct.unpack_from("<I", optional, 108)
+    load_config_index = 10
+    directory_offset = 112 + 8 * load_config_index
+    if directories <= load_config_index:
+        return False
+    if len(optional) < directory_offset + 8:
+        raise ValueError(f"{fp.name}: truncated PE data directories")
+    config_rva, config_size = struct.unpack_from("<II", optional, directory_offset)
+    # IMAGE_LOAD_CONFIG_DIRECTORY64::CHPEMetadataPointer is a 64-bit VA
+    # at byte offset 200. Older load config structures may end before it.
+    chpe_offset = 200
+    if not config_rva or config_size < chpe_offset + 8:
+        return False
+
+    sections = read_at(fp, optional_offset + optional_size, 40 * section_count)
+
+    def rva_to_file_offset(rva: int, size: int) -> int:
+        for i in range(section_count):
+            virtual_address, raw_size, raw_offset = struct.unpack_from(
+                "<III", sections, 40 * i + 12)
+            delta = rva - virtual_address
+            if 0 <= delta and delta + size <= raw_size:
+                return raw_offset + delta
+        raise ValueError(f"{fp.name}: PE RVA 0x{rva:x} is not backed by file data")
+
+    config_offset = rva_to_file_offset(config_rva, chpe_offset + 8)
+    config = read_at(fp, config_offset, chpe_offset + 8)
+    if struct.unpack_from("<I", config)[0] < chpe_offset + 8:
+        return False
+    metadata_va, = struct.unpack_from("<Q", config, chpe_offset)
+    if not metadata_va:
+        return False
+    if metadata_va < image_base or metadata_va - image_base > 0xFFFFFFFF:
+        raise ValueError(f"{fp.name}: invalid CHPE metadata address")
+    metadata_offset = rva_to_file_offset(metadata_va - image_base, 4)
+    version, = struct.unpack("<I", read_at(fp, metadata_offset, 4))
+    if not version:
+        raise ValueError(f"{fp.name}: invalid CHPE metadata version")
+    return True
+
+
+def verify_machine(path: Path, expected: int, *, arm64ec: bool = False) -> None:
     with path.open("rb") as fp:
-        if fp.read(2) != b"MZ":
+        if read_at(fp, 0, 2) != b"MZ":
             raise ValueError(f"{path}: missing DOS signature")
-        fp.seek(0x3C)
-        pe_offset, = struct.unpack("<I", fp.read(4))
-        fp.seek(pe_offset)
-        if fp.read(4) != b"PE\0\0":
+        pe_offset, = struct.unpack("<I", read_at(fp, 0x3C, 4))
+        if read_at(fp, pe_offset, 4) != b"PE\0\0":
             raise ValueError(f"{path}: missing PE signature")
-        machine, = struct.unpack("<H", fp.read(2))
+        machine, = struct.unpack("<H", read_at(fp, pe_offset + 4, 2))
         if machine != expected:
             raise ValueError(f"{path}: unexpected machine 0x{machine:04x}")
+        if expected == 0x8664:
+            if has_arm64ec_metadata(fp, pe_offset) != arm64ec:
+                raise ValueError(f"{path}: expected {'ARM64EC' if arm64ec else 'ordinary x64'} PE image")
+        elif arm64ec:
+            raise ValueError(f"{path}: ARM64EC requires an AMD64 PE image")
 
 
 def package_filename(release_tag: str | None) -> str:
@@ -110,19 +175,20 @@ def main() -> None:
     args = parser.parse_args()
     filename = package_filename(args.release_tag)
     dlls = [
-        (ROOT / "build/Win32/Release/foo_reverser.dll", 0x014C, "foo_reverser.dll"),
-        (ROOT / "build/x64/Release/foo_reverser.dll", 0x8664, "x64/foo_reverser.dll"),
+        (ROOT / "build/Win32/Release/foo_reverser.dll", 0x014C, False, "foo_reverser.dll"),
+        (ROOT / "build/x64/Release/foo_reverser.dll", 0x8664, False, "x64/foo_reverser.dll"),
+        (ROOT / "build/ARM64EC/Release/foo_reverser.dll", 0x8664, True, "arm64ec/foo_reverser.dll"),
     ]
     notices = [ROOT / "THIRD_PARTY_NOTICES.txt"]
     # Snapshot all existing entries before any file contents are read:
     # verifying or copying a DLL may itself update its last-access time.
     file_infos = {
         name: zip_file_info(name, path.stat(), windows=os.name == "nt")
-        for path, name in [(p, n) for p, _, n in dlls] +
+        for path, name in [(p, n) for p, _, _, n in dlls] +
         [(p, p.name) for p in notices]
     }
-    for path, machine, _ in dlls:
-        verify_machine(path, machine)
+    for path, machine, arm64ec, _ in dlls:
+        verify_machine(path, machine, arm64ec=arm64ec)
     # foobar2000 displays license.txt on component installation. Put the
     # linking exception first so the permission is visible before the GPL text.
     license_text = (
@@ -143,13 +209,13 @@ def main() -> None:
     DIST.mkdir(exist_ok=True)
     package = DIST / filename
     with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for path, _, name in dlls:
+        for path, _, _, name in dlls:
             write_file(zf, path, file_infos[name])
         zf.writestr("license.txt", license_text)
         for path in notices:
             write_file(zf, path, file_infos[path.name])
         zf.writestr("SOURCE.txt", source_notice)
-    expected_names = [entry[2] for entry in dlls] + ["license.txt"] + [path.name for path in notices] + ["SOURCE.txt"]
+    expected_names = [entry[3] for entry in dlls] + ["license.txt"] + [path.name for path in notices] + ["SOURCE.txt"]
     with zipfile.ZipFile(package) as zf:
         if zf.testzip() is not None or zf.namelist() != expected_names:
             raise RuntimeError("Package integrity check failed")

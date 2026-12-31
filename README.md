@@ -6,7 +6,9 @@ Reverse Player is a foobar2000 component for playing and converting audio in rev
 
 Download the component from [GitHub Releases](https://github.com/djgraco/foo_reverser/releases) and install it through foobar2000.
 
-**Requirements:** foobar2000 2.0 or newer for Windows (32-bit or 64-bit). Tested with foobar2000 2.26.5.
+**Requirements:** foobar2000 2.0 or newer for Windows (x86 or x64). Tested with foobar2000 2.26.5.
+
+An experimental ARM64EC build for foobar2000 on Windows 11 on Arm is included in the same component package. Native core tests are part of CI; loading the component in foobar2000 and manual playback, seeking and accessibility on Arm have not been independently verified.
 
 ## Usage
 

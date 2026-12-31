@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add experimental Windows ARM64EC build, architecture-checked package layout and native core-test CI job. In-foobar2000 integration on Arm remains unverified.
+
 - Configure independent base names for new playlists and the dedicated playlist; both default to Reversed and existing dedicated settings are preserved.
 - Improve native preferences accessibility: separate labels and keyboard access keys for the name fields, without an unrelated dialog description.
 

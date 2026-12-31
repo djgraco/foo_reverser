@@ -45,6 +45,34 @@ def local_extra(raw, info):
     return raw[start:start + extra_len]
 
 
+def synthetic_pe(machine: int, *, arm64ec: bool = False) -> bytes:
+    # Minimal file-backed PE fixture: one .rdata section contains
+    # a load config with CHPEMetadataPointer and a metadata version.
+    # This is deliberately not an executable image.
+    pe = bytearray(0x600)
+    pe[:2] = b"MZ"
+    struct.pack_into("<I", pe, 0x3C, 0x80)
+    pe[0x80:0x84] = b"PE\0\0"
+    optional_size = 240 if machine == 0x8664 else 224
+    struct.pack_into("<HH", pe, 0x84, machine, 1)
+    struct.pack_into("<H", pe, 0x94, optional_size)
+    optional = 0x98
+    struct.pack_into("<H", pe, optional, 0x20B if machine == 0x8664 else 0x10B)
+    if machine == 0x8664:
+        image_base = 0x180000000
+        struct.pack_into("<Q", pe, optional + 24, image_base)
+        struct.pack_into("<I", pe, optional + 108, 16)
+        struct.pack_into("<II", pe, optional + 112 + 8 * 10, 0x1000, 0xD0)
+        section = optional + optional_size
+        pe[section:section + 8] = b".rdata\0\0"
+        struct.pack_into("<IIII", pe, section + 8, 0x400, 0x1000, 0x400, 0x200)
+        struct.pack_into("<I", pe, 0x200, 0xD0)
+        if arm64ec:
+            struct.pack_into("<Q", pe, 0x200 + 200, image_base + 0x1100)
+            struct.pack_into("<I", pe, 0x300, 1)
+    return bytes(pe)
+
+
 class TimestampTests(unittest.TestCase):
     def test_filetime_epoch_and_precision(self):
         self.assertEqual(package.filetime(0), 116_444_736_000_000_000)
@@ -104,20 +132,16 @@ class PackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             files = {}
-            for platform, machine, archive_name in [
-                ("Win32", 0x014C, "foo_reverser.dll"),
-                ("x64", 0x8664, "x64/foo_reverser.dll"),
+            for platform, machine, arm64ec, archive_name in [
+                ("Win32", 0x014C, False, "foo_reverser.dll"),
+                ("x64", 0x8664, False, "x64/foo_reverser.dll"),
+                ("ARM64EC", 0x8664, True, "arm64ec/foo_reverser.dll"),
             ]:
                 path = root / "build" / platform / "Release" / "foo_reverser.dll"
                 path.parent.mkdir(parents=True)
-                # Synthetic PE header for architecture validation, not a real DLL.
-                pe = bytearray(80)
-                pe[:2] = b"MZ"
-                struct.pack_into("<I", pe, 0x3C, 64)
-                pe[64:68] = b"PE\0\0"
-                struct.pack_into("<H", pe, 68, machine)
+                pe = synthetic_pe(machine, arm64ec=arm64ec)
                 path.write_bytes(pe)
-                files[archive_name] = (path, bytes(pe))
+                files[archive_name] = (path, pe)
             notice = root / "THIRD_PARTY_NOTICES.txt"
             notice.write_bytes(b"notice\n")
             files[notice.name] = (notice, b"notice\n")
@@ -133,11 +157,11 @@ class PackageTests(unittest.TestCase):
                 snapshots[name] = st
                 return original_info(name, st, windows=windows)
 
-            def verify_and_change_atime(path, machine):
+            def verify_and_change_atime(path, machine, *, arm64ec=False):
                 # The packager must snapshot every existing archive entry
                 # before its architecture checks read any DLL data.
                 self.assertEqual(set(snapshots), set(files))
-                original_verify(path, machine)
+                original_verify(path, machine, arm64ec=arm64ec)
                 before = snapshots[next(name for name, pair in files.items() if pair[0] == path)]
                 os.utime(path, ns=(before.st_atime_ns + 2_000_000_000, before.st_mtime_ns))
 
@@ -153,6 +177,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(checksum, f"{hashlib.sha256(raw).hexdigest()}  {archive.name}\n")
             with zipfile.ZipFile(archive) as zf:
                 self.assertEqual(zf.namelist(), ["foo_reverser.dll", "x64/foo_reverser.dll",
+                                                "arm64ec/foo_reverser.dll",
                                                 "license.txt", "THIRD_PARTY_NOTICES.txt", "SOURCE.txt"])
                 self.assertIsNone(zf.testzip())
                 for name, (_, payload) in files.items():
@@ -185,6 +210,51 @@ class PackageTests(unittest.TestCase):
             path.write_bytes(data)
             with self.assertRaises(ValueError):
                 package.verify_machine(path, 0x8664)
+
+
+    def test_arm64ec_is_not_ordinary_x64_or_arm64(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "f.dll"
+            for machine in (0x014C, 0xAA64, 0xA641):
+                with self.subTest(machine=machine):
+                    path.write_bytes(synthetic_pe(machine))
+                    with self.assertRaises(ValueError):
+                        package.verify_machine(path, 0x8664, arm64ec=True)
+            path.write_bytes(synthetic_pe(0x8664))
+            package.verify_machine(path, 0x8664)
+            with self.assertRaises(ValueError):
+                package.verify_machine(path, 0x8664, arm64ec=True)
+            path.write_bytes(synthetic_pe(0x8664, arm64ec=True))
+            package.verify_machine(path, 0x8664, arm64ec=True)
+            with self.assertRaises(ValueError):
+                package.verify_machine(path, 0x8664)
+
+    def test_missing_or_malformed_arm64ec_metadata_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "f.dll"
+            fixture = synthetic_pe(0x8664, arm64ec=True)
+            # Missing load config, short config, null/bad pointer, zero
+            # metadata version, truncated optional header and section data.
+            for offset, fmt, value in [
+                (0x98 + 112 + 80, "<I", 0),
+                (0x98 + 112 + 84, "<I", 200),
+                (0x200, "<I", 200),
+                (0x200 + 200, "<Q", 0),
+                (0x200 + 200, "<Q", 1),
+                (0x200 + 200, "<Q", 0x180000000 + 0x5000),
+                (0x300, "<I", 0),
+            ]:
+                with self.subTest(offset=offset, value=value):
+                    data = bytearray(fixture)
+                    struct.pack_into(fmt, data, offset, value)
+                    path.write_bytes(data)
+                    with self.assertRaises(ValueError):
+                        package.verify_machine(path, 0x8664, arm64ec=True)
+            for size in (0x90, 0xA0, 0x1A0, 0x200 + 200, 0x300):
+                with self.subTest(truncated_at=size):
+                    path.write_bytes(fixture[:size])
+                    with self.assertRaises(ValueError):
+                        package.verify_machine(path, 0x8664, arm64ec=True)
 
 
 if __name__ == "__main__":

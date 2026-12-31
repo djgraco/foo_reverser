@@ -15,7 +15,7 @@ jobs:
 
   build:
     needs: sanitizers
-    name: Build x86 and x64
+    name: Build x86, x64 and ARM64EC
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -28,6 +28,14 @@ jobs:
         shell: powershell
         run: ./scripts/build.ps1
 
+      - name: Upload ARM64EC test executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: foo_reverser-arm64ec-tests
+          path: build/tests/ARM64EC/Release/reverse_pcm_tests.exe
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload test package
         uses: actions/upload-artifact@v7
         with:
@@ -37,3 +45,22 @@ jobs:
             dist/foo_reverser.fb2k-component.sha256
           if-no-files-found: error
           retention-days: 14
+
+  arm64ec-tests:
+    needs: build
+    name: Run ARM64EC core tests on Windows on Arm
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - name: Download cross-compiled tests
+        uses: actions/download-artifact@v7
+        with:
+          name: foo_reverser-arm64ec-tests
+          path: arm64ec-tests
+
+      - name: Run native ARM64EC tests
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'Expected an ARM64 runner.' }
+          & ./arm64ec-tests/reverse_pcm_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64EC core tests failed.' }
