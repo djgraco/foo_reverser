@@ -9,6 +9,8 @@
 #include <foobar2000/SDK/file_info_filter.h>
 #include <foobar2000/SDK/http_client.h>
 #include <foobar2000/SDK/metadb.h>
+#include <foobar2000/SDK/console.h>
+#include <foobar2000/SDK/threadsLite.h>
 
 namespace foo_reverser {
 namespace {
@@ -157,9 +159,46 @@ bool is_folder(const t_filestats2& stats) {
 }
 
 void apply_decoded_info(file_info& info, std::uint64_t frames, pcm::pcm_format format) {
-    info.set_length(static_cast<double>(frames) / format.sample_rate);
+    info.set_length(decoded_duration_seconds(frames, format.sample_rate));
     info.info_set_int("samplerate", format.sample_rate);
     info.info_set_channels_ex(format.channels, format.channel_mask);
+}
+
+// A duration hint is advisory: a failed metadata update must not discard
+// playable PCM. Report failures without throwing from a main-thread callback
+// (including in low-memory conditions). Never log source URLs here.
+void warn_duration_hint_failed() noexcept {
+    try { console::warning("Reverse Player: could not publish decoded duration to metadb"); }
+    catch (...) {}
+}
+
+void publish_duration_hint(const char* virtual_path, t_uint32 subsong,
+                           const file_info& source_info, const std::string& source_path,
+                           const t_filestats2& stats, std::uint64_t frames,
+                           pcm::pcm_format format) noexcept {
+    try {
+        file_info_impl info;
+        info.copy(source_info);
+        ensure_source_title(info, source_path);
+        info.info_remove("MD5");
+        info.info_set("reversed", "yes");
+        apply_decoded_info(info, frames, format);
+
+        // Dynamic playback info alone does not update the static length
+        // used by playback_get_length() and the playlist. A normal hint can
+        // be ignored for unchanged file timestamps, so force this one.
+        auto handle = metadb::get()->handle_create(virtual_path, subsong);
+        auto hints = metadb_hint_list_v3::create();
+        hints->add_hint_forced(handle, info, stats.to_legacy(), true);
+        // on_done() must run in the main thread. The SDK hint list owns its
+        // metadata/handle; no decoder, cache, source file or references escape.
+        fb2k::inMainThread([hints] {
+            try { hints->on_done(); }
+            catch (...) { warn_duration_hint_failed(); }
+        });
+    } catch (...) {
+        warn_duration_hint_failed();
+    }
 }
 
 // We only claim our own scheme. Keep source decoder selection under
@@ -206,6 +245,7 @@ public:
         redirect_guard guard;
         try {
             source_ = get_source_path(path);
+            virtual_path_ = path;
         } catch (const std::invalid_argument& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());
         }
@@ -247,6 +287,7 @@ public:
                 "Reverse Player requires a regular file of known size");
         }
 
+        source_open_stats_ = stats;
         if (access == network_file::access::share) {
             // Validate an actual read-only, seekable file handle. No encoded
             // file snapshot is needed for ordinary network filesystem reads.
@@ -401,6 +442,17 @@ public:
         completed_source_info_ = std::move(pending_info);
         legacy_duration_pending_ = policy.unknown_duration || http_source_;
         live_duration_pending_ = policy.unknown_duration || http_source_;
+
+        // The metadata must describe the virtual location (including its
+        // subsong), never the forward file. Use the actual source stats, not
+        // a temporary cache timestamp. No hint on failed/cancelled preparation.
+        stream_.report_completed_duration(legacy_duration_pending_,
+            [&](std::uint64_t frames, pcm::pcm_format format) {
+                const auto& stats = http_source_ ? http_stats_ :
+                    (network_handle_ ? network_stats_ : source_open_stats_);
+                publish_duration_hint(virtual_path_.c_str(), subsong, info, source_,
+                                      stats, frames, format);
+            });
     }
 
     bool decode_run(audio_chunk& chunk, abort_callback& abort) {
@@ -483,7 +535,8 @@ private:
         }
     }
 
-    std::string source_;
+    std::string source_, virtual_path_;
+    t_filestats2 source_open_stats_;
     file::ptr network_handle_;
     network_file::identity network_path_identity_, network_handle_identity_;
     t_filestats2 network_stats_;

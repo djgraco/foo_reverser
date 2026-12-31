@@ -28,6 +28,11 @@ inline std::uint64_t seek_frame(double seconds, std::uint32_t rate,
     return static_cast<std::uint64_t>(frame);
 }
 
+// Both the info reader and the metadb publisher use the exact decoded duration.
+inline double decoded_duration_seconds(std::uint64_t frames, std::uint32_t rate) noexcept {
+    return static_cast<double>(frames) / rate; // cache format has a validated nonzero rate
+}
+
 // Sequentially fill a native chunk cache, then expose a seekable reversed
 // stream. The cache is never published before successful EOF and sealing.
 // The callbacks deliberately do not depend on foobar2000 services here, so
@@ -44,6 +49,13 @@ public:
 
     [[nodiscard]] const Cache* cache() const noexcept { return cache_.get(); }
     [[nodiscard]] bool ready() const noexcept { return cache_ != nullptr; }
+
+    // Report only a fully prepared cache, never a partial or failed decode.
+    // Pass frame count and format by value; callers must not retain the cache.
+    template <typename Publish>
+    void report_completed_duration(bool requested, Publish&& publish) const {
+        if (requested && cache_) publish(cache_->frame_count(), cache_->format());
+    }
 
     struct no_verify {
         template <typename Abort> void operator()(Abort&) const noexcept {}

@@ -8,6 +8,7 @@
 - Add an independent maximum HTTP download size (2048 MiB default), and apply the existing total PCM limit to all HTTP sources without changing its stored setting or default.
 - Allow local audio files with an unknown duration by decoding to EOF, with a configurable total PCM cache limit (8192 MiB by default) independent of the existing RAM cache limit. Internet streams remain unsupported.
 - Report the calculated duration from the completed reverse cache and request a playback information update for initially unknown-length sources.
+- Publish the exact completed PCM duration for initially unknown-length and HTTP sources to the virtual track's foobar2000 metadata cache, in addition to playback information updates. This addresses missing playlist duration and seeking.
 
 ## 1.01
 

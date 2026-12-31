@@ -1023,6 +1023,90 @@ void test_network_verification_lifecycle() {
     require(test_cache::alive == 0, "Cache survived successful network test");
 }
 
+void test_completed_duration_reporting() {
+    test_abort abort;
+    test_stream stream;
+    test_chunk output;
+    std::uint64_t reported_frames = 0;
+    pcm::pcm_format reported_format{};
+    unsigned reports = 0;
+    auto report = [&](std::uint64_t frames, pcm::pcm_format format) {
+        ++reports;
+        reported_frames = frames;
+        reported_format = format;
+    };
+
+    // The request alone cannot publish an uninitialized or partially filled cache.
+    stream.report_completed_duration(true, report);
+    require(reports == 0, "Uninitialized stream reported a duration");
+    test_source source;
+    stream.prepare([&](test_chunk& chunk, test_abort& a) {
+        stream.report_completed_duration(true, report);
+        return source(chunk, a);
+    }, factory, abort, [&](test_abort&) {
+        stream.report_completed_duration(true, report);
+    });
+    require(reports == 0, "Duration reported before EOF and final verification");
+    stream.report_completed_duration(false, report);
+    require(reports == 0, "Known-duration local source requested a redundant update");
+    stream.report_completed_duration(true, report);
+    require(reports == 1 && reported_frames == total && reported_format.sample_rate == 48000,
+            "Wrong completed frame count or format");
+    const auto duration = decoded_duration_seconds(reported_frames, reported_format.sample_rate);
+    require(seek_frame(duration, reported_format.sample_rate, reported_frames) == reported_frames,
+            "Published duration did not map back to exact EOF");
+    stream.seek(duration / 2, abort);
+    require(stream.run(output, abort), "Seek using published duration failed");
+    verify_chunk(output, seek_frame(duration / 2, 48000, total));
+
+    // The publication snapshot only contains values, not the decoder/cache.
+    stream.reset();
+    stream.report_completed_duration(true, report);
+    require(reports == 1 && reported_frames == total && reported_format.sample_rate == 48000,
+            "Reset republished or invalidated the completed metadata snapshot");
+
+    // A replacement preparation that fails validation, is cancelled, or
+    // cannot allocate its cache must not publish the previous or partial duration.
+    expect_throw<std::runtime_error>([&] {
+        stream.prepare(test_source{}, factory, abort, [](test_abort&) {
+            throw std::runtime_error("Verification failed");
+        });
+    }, "Final verification error ignored");
+    stream.report_completed_duration(true, report);
+    expect_throw<aborted>([&] {
+        stream.prepare(test_source{}, factory, abort, [](test_abort& a) { a.cancelled = true; });
+    }, "Final verification cancellation ignored");
+    abort.cancelled = false;
+    stream.report_completed_duration(true, report);
+    expect_throw<std::bad_alloc>([&] {
+        stream.prepare(test_source{}, [](const test_chunk&) -> std::unique_ptr<test_cache> {
+            throw std::bad_alloc{};
+        }, abort);
+    }, "Duration preparation allocation failure ignored");
+    stream.report_completed_duration(true, report);
+    require(reports == 1 && test_cache::alive == 0, "Failed preparation reported a duration or leaked PCM");
+
+    // Retry with a different sample rate. The report must use the new cache.
+    source = {};
+    stream.prepare([&](test_chunk& chunk, test_abort& a) {
+        const auto result = source(chunk, a);
+        chunk.spec.sample_rate = 44100;
+        return result;
+    }, factory, abort);
+    stream.report_completed_duration(true, report);
+    require(reports == 2 && reported_frames == total && reported_format.sample_rate == 44100,
+            "Retry reported stale metadata");
+    require(seek_frame(decoded_duration_seconds(reported_frames, 44100), 44100, total) == total,
+            "44.1 kHz duration is not frame accurate");
+    stream.reset();
+    require(test_cache::alive == 0, "Duration reporting leaked a cache");
+
+    // Frame counts above 32 bits must not be truncated on x86.
+    constexpr std::uint64_t large_frames = (std::uint64_t{1} << 32) + 17;
+    require(seek_frame(decoded_duration_seconds(large_frames, 48000), 48000, large_frames) == large_frames,
+            "64-bit decoded duration lost frame accuracy");
+}
+
 void test_unknown_length_stream() {
     test_abort abort;
     test_stream stream;
@@ -1037,8 +1121,8 @@ void test_unknown_length_stream() {
     stream.prepare(test_source{}, capped_factory(total * bytes_per_frame), abort);
     require(stream.ready() && stream.cache()->frame_count() == total,
             "Finite source exactly at the budget was rejected");
-    const auto duration = static_cast<double>(stream.cache()->frame_count()) /
-                          stream.cache()->format().sample_rate;
+    const auto duration = decoded_duration_seconds(stream.cache()->frame_count(),
+                                                   stream.cache()->format().sample_rate);
     require(seek_frame(duration, 48000, total) == total, "Decoded duration is inconsistent");
     stream.seek(5000.0 / 48000.0, abort);
     require(stream.run(output, abort), "Could not seek in initially unknown-length source");
@@ -1114,6 +1198,8 @@ void run_reverse_stream_tests() {
     test_network_verification_lifecycle();
     std::cout << "UNC/mapped network path policy, file identity, disconnect/change/cancellation, cache publication and retry tests passed\n";
     test_unknown_length_stream();
+    test_completed_duration_reporting();
+    std::cout << "Completed duration reporting passed (EOF/verification, exact length, seek, failure, cancellation, retry, 64-bit frames)\n";
     std::cout << "Unknown-length stream lifecycle passed (exact duration, seek, limit, missing EOF, cancellation, allocation failure, reinitialize)\n";
     std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection, queue preservation/rollback, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

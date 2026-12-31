@@ -52,7 +52,7 @@ The component uses native, keyboard-accessible controls.
 - Direct HTTP/HTTPS audio files with a positive, unambiguous Content-Length and a complete HTTP 200 response are downloaded into an anonymous temporary file before decoding. Each playback or conversion downloads anew; no persistent download cache is kept. The temporary source file is released after PCM preparation or failure.
 - Live internet radio, playlists (including HLS/DASH), partial responses, chunked transfers, encoded HTTP bodies, and multi-subsong HTTP files are not supported. The HTTP client must expose the final URL and response headers. HTTPS-to-HTTP final redirects are rejected.
 - HTTP metadata-only reads use already cached source metadata or a filename fallback without fetching the body. The final metadata and duration become available after preparation. Signed or private URL queries remain reversible inside the virtual playlist entry; do not share playlists containing sensitive links. HTTP requests, timeouts and redirects are managed by foobar2000. Network-share access, credentials and cancellation depend on Windows and the foobar2000 filesystem; Reverse Player does not store share credentials.
-- For unknown-length sources, the actual duration is available to the decoder after preparation; the displayed duration and seekbar depend on how the foobar2000 core handles its updated information.
+- For unknown-length sources, the actual duration is available after preparation and published to the virtual track's foobar2000 metadata cache as well as playback information. Displayed duration and seekbar behavior require verification inside foobar2000.
 
 ## License
 
