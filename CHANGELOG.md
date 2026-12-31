@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Allow local audio files with an unknown duration by decoding to EOF, with a configurable total PCM cache limit (8192 MiB by default) independent of the existing RAM cache limit. Internet streams remain unsupported.
+- Report the calculated duration from the completed reverse cache and request a playback information update for initially unknown-length sources.
+
 ## 1.01
 
 - Added a configurable maximum RAM cache size in Advanced Preferences (64 MiB by default; 0 uses disk storage only).

@@ -32,6 +32,8 @@ Open **Preferences > Tools > Reverse Player**.
 
 Under **Preferences > Advanced > Tools > Reverse Player**, set **Maximum RAM cache size (MiB)** per decoding instance. The default is 64 MiB; 0 uses temporary disk storage only.
 
+**Maximum PCM cache size for unknown-length sources (MiB)** limits the total decoded PCM size (RAM or disk) when a local source does not report its duration. The default is 8192 MiB (8 GiB). Sources with a known duration are not subject to this additional limit. Exceeding it stops decoding without playing or converting partial audio.
+
 ## Keyboard shortcuts
 
 Keyboard shortcuts for Reverse, Reverse in place and Play reverse can be assigned in **Preferences > Keyboard Shortcuts**.
@@ -44,7 +46,8 @@ The component uses native, keyboard-accessible controls.
 - Reversed tracks preserve the original sample rate, channel layout and metadata.
 - Virtual reversed tracks are read-only.
 - Long recordings may require additional preparation time and temporary disk space.
-- Only local audio files with a known duration are currently supported.
+- Local audio files with either a known or an unknown duration are supported if the source decoder reaches EOF. Internet streams and UNC paths are not supported.
+- For unknown-length sources, the actual duration is available to the decoder after preparation; the displayed duration and seekbar depend on how the foobar2000 core handles its updated information.
 
 ## License
 

@@ -14,7 +14,8 @@ class sdk_pcm_cache final {
 
 public:
     explicit sdk_pcm_cache(const audio_chunk::spec_t& spec,
-                           std::size_t ram_limit = core_type::default_ram_limit);
+                           std::size_t ram_limit = core_type::default_ram_limit,
+                           std::uint64_t total_limit = pcm::max_supported_pcm_bytes);
 
     void append(const audio_chunk& chunk, abort_callback& abort);
     void seal() noexcept { core_.seal(); }

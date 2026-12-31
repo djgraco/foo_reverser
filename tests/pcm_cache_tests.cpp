@@ -46,6 +46,7 @@ struct disk_state {
     fs::path directory;
     std::size_t opens = 0, closes = 0, writes = 0;
     bool fail_open = false, fail_write = false, fail_read = false, cancel_write = false;
+    bool fail_alloc = false;
 };
 
 // A real file backend for independent tests on both Windows and Linux.
@@ -128,6 +129,7 @@ template <typename S>
 auto factory(disk_state& state) -> typename cache_t<S>::file_factory {
     return [&state](test_abort& abort) {
         abort.check();
+        if (state.fail_alloc) throw std::bad_alloc{};
         return std::make_unique<test_disk>(state);
     };
 }
@@ -282,6 +284,96 @@ void test_ram_cache_limit_config() {
     std::cout << "RAM cache setting tests passed (default, MiB conversion, bounds, overflow)\n";
 }
 
+void test_unknown_cache_limit_config() {
+    using namespace foo_reverser::pcm;
+    constexpr std::uint64_t mib = 1024ull * 1024;
+    require(default_unknown_cache_mib == 8192, "Wrong default unknown-length PCM limit");
+    require(unknown_cache_limit_bytes(8192) == 8ull * 1024 * mib, "8 GiB limit was truncated");
+    require(unknown_cache_limit_bytes(0) == mib, "Zero must not disable the total limit");
+    require(unknown_cache_limit_bytes((std::numeric_limits<std::int64_t>::min)()) == mib,
+            "Negative total limit not clamped");
+    require(unknown_cache_limit_bytes((std::numeric_limits<std::int64_t>::max)()) ==
+            static_cast<std::uint64_t>(max_unknown_cache_mib) * mib,
+            "Oversized total limit not clamped before conversion");
+    const auto unknown = cache_policy_for_source(0.0, default_unknown_cache_mib);
+    require(unknown.unknown_duration && unknown.max_pcm_bytes == unknown_cache_limit_bytes(8192),
+            "Unknown source is not capped");
+    const auto known = cache_policy_for_source(0.001, 1);
+    require(!known.unknown_duration && known.max_pcm_bytes == max_supported_pcm_bytes,
+            "Positive duration was subject to the unknown-source cap");
+    for (double duration : {-1.0, (std::numeric_limits<double>::quiet_NaN)(),
+                           (std::numeric_limits<double>::infinity)(),
+                           -(std::numeric_limits<double>::infinity)()}) {
+        expect_exception<std::invalid_argument>([&] { (void)cache_policy_for_source(duration, 8192); },
+                                                "Invalid duration accepted as unknown");
+    }
+    std::cout << "Unknown-length PCM budget tests passed (64-bit conversion, bounds, duration classification)\n";
+}
+
+template <typename S>
+void test_total_cache_limit() {
+    using foo_reverser::pcm::pcm_cache_limit_exceeded;
+    test_abort abort;
+    const pcm_format format{48000, 2, 3};
+    const auto data = patterned_pcm<S>(12);
+    const auto samples = std::span<const S>{data};
+    const auto frame_bytes = format.channels * sizeof(S);
+    const auto total_limit = 5 * frame_bytes;
+
+    // RAM-only, forced disk, and spill from RAM to disk.
+    for (auto ram_limit : {std::size_t{0}, 2 * frame_bytes, 10 * frame_bytes}) {
+        disk_state state;
+        {
+            cache_t<S> cache(format, factory<S>(state), ram_limit, total_limit);
+            expect_exception<pcm_cache_limit_exceeded>([&] { cache.append(format, samples, abort); },
+                                                        "Oversized first chunk accepted");
+            require(cache.size_bytes() == 0 && cache.ram_allocated_bytes() == 0 && state.opens == 0,
+                    "Oversized first chunk allocated or opened disk storage");
+            cache.append(format, samples.first(4), abort);
+            const auto writes = state.writes;
+            const auto allocated = cache.ram_allocated_bytes();
+            expect_exception<pcm_cache_limit_exceeded>([&] { cache.append(format, samples.subspan(4), abort); },
+                                                        "Oversized subsequent chunk accepted");
+            require(cache.frame_count() == 2 && state.writes == writes &&
+                    cache.ram_allocated_bytes() == allocated,
+                    "Limit failure wrote or allocated PCM");
+            cache.append(format, samples.subspan(4, 6), abort);
+            require(cache.frame_count() == 5 && cache.size_bytes() == total_limit,
+                    "Exactly-at-limit PCM not accepted");
+            require(cache.ram_allocated_bytes() <= total_limit, "RAM budget exceeded total budget");
+            const auto last_write = state.writes;
+            expect_exception<pcm_cache_limit_exceeded>([&] {
+                cache.append(format, samples.last(2), abort);
+            }, "One frame beyond the total budget accepted");
+            require(cache.size_bytes() == total_limit && state.writes == last_write,
+                    "Limit failure appended bytes");
+            cache.seal();
+            check_slice(cache, std::vector<S>(data.begin(), data.begin() + 10), 0, 5, abort);
+        }
+        require(state.opens == state.closes, "Capped cache leaked its file");
+        if (state.opens) require(!fs::exists(state.directory), "Capped cache left a temp directory");
+    }
+
+    // Fault while moving to disk below the total cap: retain committed RAM
+    // and ensure no damaged state or temp handle after the failure/retry.
+    disk_state state;
+    {
+        cache_t<S> cache(format, factory<S>(state), 2 * frame_bytes, total_limit);
+        cache.append(format, samples.first(4), abort);
+        state.fail_alloc = true;
+        expect_exception<std::bad_alloc>([&] { cache.append(format, samples.subspan(4, 2), abort); },
+                                         "Disk backend allocation failure ignored");
+        require(cache.frame_count() == 2 && !cache.uses_disk() && state.opens == 0,
+                "Allocation failure changed committed cache");
+        state.fail_alloc = false;
+        cache.append(format, samples.subspan(4, 6), abort);
+        cache.seal();
+        check_slice(cache, std::vector<S>(data.begin(), data.begin() + 10), 0, 5, abort);
+    }
+    require(state.opens == state.closes && !fs::exists(state.directory),
+            "Allocation failure/retry leaked temp storage");
+}
+
 template <typename S>
 void test_invalid_and_empty() {
     test_abort abort;
@@ -394,19 +486,45 @@ void test_large_offsets() {
 }
 
 template <typename S>
+void test_large_total_limit() {
+    using namespace foo_reverser::pcm;
+    test_abort abort;
+    const pcm_format format{44100, 2, 3};
+    large_state state;
+    const auto cap = unknown_cache_limit_bytes(default_unknown_cache_mib);
+    cache_t<S> cache(format, [&state](test_abort&) { return std::make_unique<large_file>(state); },
+                     0, cap);
+    constexpr std::size_t block = bytes_per_mib;
+    const std::vector<S> dummy(block / sizeof(S));
+    for (std::uint64_t i = 0; i < cap / block; ++i) cache.append(format, dummy, abort);
+    require(cache.size_bytes() == cap && state.end == cap, "8 GiB budget truncated");
+    expect_exception<pcm_cache_limit_exceeded>([&] {
+        cache.append(format, std::span<const S>(dummy).first(format.channels), abort);
+    }, "8 GiB budget exceeded");
+    require(cache.size_bytes() == cap && state.end == cap, "Writes exceeded 8 GiB cap");
+    cache.seal();
+    std::array<S, 2> output{};
+    require(cache.read_reversed(0, output, abort) == 1, "Read at 8 GiB budget failed");
+    require(state.last_read == cap - 2 * sizeof(S), "8 GiB reverse seek offset incorrect");
+}
+
+template <typename S>
 void run(const char* type) {
     test_storage_paths<S>();
     test_block_boundaries<S>();
     test_invalid_and_empty<S>();
     test_failures<S>();
     test_large_offsets<S>();
-    std::cout << type << ": 5 PCM cache test groups passed (RAM, disk, boundaries, failures, >4 GiB offsets)\n";
+    test_total_cache_limit<S>();
+    test_large_total_limit<S>();
+    std::cout << type << ": 7 PCM cache test groups passed (RAM, disk, boundaries, failures, >4 GiB offsets, total limit, 8 GiB cap)\n";
 }
 
 } // namespace
 
 void run_pcm_cache_tests() {
     test_ram_cache_limit_config();
+    test_unknown_cache_limit_config();
     run<float>("float32");
     run<double>("float64");
 }

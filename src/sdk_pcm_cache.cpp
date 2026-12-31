@@ -59,12 +59,13 @@ std::size_t checked_sample_count(std::size_t frames, std::size_t channels) {
 
 } // namespace
 
-sdk_pcm_cache::sdk_pcm_cache(const audio_chunk::spec_t& spec, std::size_t ram_limit)
+sdk_pcm_cache::sdk_pcm_cache(const audio_chunk::spec_t& spec, std::size_t ram_limit,
+                             std::uint64_t total_limit)
     : core_(checked_format(spec),
             [](abort_callback& abort) {
                 return std::make_unique<sdk_temporary_pcm_file>(abort);
             },
-            ram_limit) {}
+            ram_limit, total_limit) {}
 
 void sdk_pcm_cache::append(const audio_chunk& chunk, abort_callback& abort) {
     abort.check();

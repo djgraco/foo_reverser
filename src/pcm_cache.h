@@ -3,6 +3,7 @@
 #include "reverse_pcm.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -26,6 +27,44 @@ static_assert(max_ram_cache_mib <= (std::numeric_limits<std::size_t>::max)() / b
 constexpr std::size_t ram_cache_limit_bytes(std::int64_t mib) noexcept {
     return static_cast<std::size_t>(std::clamp<std::int64_t>(mib, 0, max_ram_cache_mib)) * bytes_per_mib;
 }
+
+// Unlike the RAM budget, total decoded PCM can exceed size_t on x86.
+inline constexpr std::int64_t default_unknown_cache_mib = 8192;
+inline constexpr std::int64_t min_unknown_cache_mib = 1;
+inline constexpr std::int64_t max_unknown_cache_mib = 65536;
+inline constexpr std::uint64_t max_supported_pcm_bytes =
+    static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
+static_assert(static_cast<std::uint64_t>(max_unknown_cache_mib) <=
+              max_supported_pcm_bytes / bytes_per_mib);
+
+constexpr std::uint64_t unknown_cache_limit_bytes(std::int64_t mib) noexcept {
+    return static_cast<std::uint64_t>(std::clamp(
+        mib, min_unknown_cache_mib, max_unknown_cache_mib)) * bytes_per_mib;
+}
+
+struct source_cache_policy {
+    bool unknown_duration;
+    std::uint64_t max_pcm_bytes;
+};
+
+// Only call after validating that the source is an allowed local file.
+// The SDK uses zero for an unknown/infinite duration, not a negative value.
+inline source_cache_policy cache_policy_for_source(double duration, std::int64_t unknown_mib) {
+    if (!std::isfinite(duration) || duration < 0) {
+        throw std::invalid_argument("Reverse Player source reported an invalid duration");
+    }
+    if (duration == 0) {
+        return {true, unknown_cache_limit_bytes(unknown_mib)};
+    }
+    return {false, max_supported_pcm_bytes};
+}
+
+class pcm_cache_limit_exceeded final : public std::runtime_error {
+public:
+    pcm_cache_limit_exceeded()
+        : std::runtime_error("Reverse Player: maximum PCM cache size for unknown-length sources exceeded "
+                             "(see Preferences > Advanced > Tools > Reverse Player)") {}
+};
 
 struct pcm_format {
     std::uint32_t sample_rate;
@@ -58,8 +97,11 @@ public:
     static constexpr std::size_t default_ram_limit = ram_cache_limit_bytes(default_ram_cache_mib);
 
     hybrid_pcm_cache(pcm_format format, file_factory factory,
-                     std::size_t ram_limit = default_ram_limit)
-        : format_(format), factory_(std::move(factory)), ram_limit_(ram_limit) {
+                     std::size_t ram_limit = default_ram_limit,
+                     std::uint64_t total_limit = max_supported_pcm_bytes)
+        : format_(format), factory_(std::move(factory)),
+          ram_limit_(static_cast<std::size_t>((std::min<std::uint64_t>)(ram_limit, total_limit))),
+          total_limit_((std::min)(total_limit, max_supported_pcm_bytes)) {
         if (format_.sample_rate == 0 || format_.channels == 0 ||
             format_.channels > (std::numeric_limits<std::size_t>::max)() / sizeof(Sample) ||
             !factory_) {
@@ -95,9 +137,13 @@ public:
 
         const auto data = std::as_bytes(samples);
         // Keep offsets representable even by signed 64-bit file APIs.
-        constexpr auto max_bytes = static_cast<std::uint64_t>((std::numeric_limits<std::int64_t>::max)());
-        if (data.size() > max_bytes - bytes_) {
+        if (data.size() > max_supported_pcm_bytes - bytes_) {
             throw std::length_error("PCM cache exceeds the supported file size");
+        }
+        // Check before allocating or writing even part of an oversized chunk.
+        // A cache exactly at its limit is valid if the next decode returns EOF.
+        if (data.size() > total_limit_ - bytes_) {
+            throw pcm_cache_limit_exceeded();
         }
         const auto next = bytes_ + data.size();
 
@@ -254,6 +300,7 @@ private:
     pcm_format format_;
     file_factory factory_;
     std::size_t ram_limit_;
+    std::uint64_t total_limit_;
     std::size_t frame_bytes_ = 0;
     std::uint64_t bytes_ = 0;
     std::size_t ram_allocated_ = 0;

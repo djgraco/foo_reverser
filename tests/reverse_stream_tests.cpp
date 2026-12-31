@@ -610,10 +610,11 @@ class test_cache {
     using core_type = pcm::hybrid_pcm_cache<float, test_abort>;
 public:
     static inline int alive = 0;
-    explicit test_cache(const test_chunk& chunk)
+    explicit test_cache(const test_chunk& chunk,
+                        std::uint64_t total_limit = pcm::max_supported_pcm_bytes)
         : core_(chunk.spec, [](test_abort&) -> core_type::file_ptr {
             throw std::runtime_error("Unexpected temp-file request in stream test");
-        }) { ++alive; }
+        }, core_type::default_ram_limit, total_limit) { ++alive; }
     ~test_cache() { --alive; }
 
     void append(const test_chunk& chunk, test_abort& abort) {
@@ -757,6 +758,76 @@ void test_stream_failures() {
     require(!stream.ready() && test_cache::alive == 0, "Cache survived format change");
 }
 
+void test_unknown_length_stream() {
+    test_abort abort;
+    test_stream stream;
+    test_chunk output;
+    constexpr auto bytes_per_frame = 2 * sizeof(float);
+    auto capped_factory = [](std::uint64_t cap) {
+        return [cap](const test_chunk& chunk) { return std::make_unique<test_cache>(chunk, cap); };
+    };
+
+    // Unknown finite source; the last frame fills the total budget exactly.
+    // EOF, not a reported duration, establishes the true length.
+    stream.prepare(test_source{}, capped_factory(total * bytes_per_frame), abort);
+    require(stream.ready() && stream.cache()->frame_count() == total,
+            "Finite source exactly at the budget was rejected");
+    const auto duration = static_cast<double>(stream.cache()->frame_count()) /
+                          stream.cache()->format().sample_rate;
+    require(seek_frame(duration, 48000, total) == total, "Decoded duration is inconsistent");
+    stream.seek(5000.0 / 48000.0, abort);
+    require(stream.run(output, abort), "Could not seek in initially unknown-length source");
+    verify_chunk(output, 5000);
+
+    // One frame over the limit must invalidate the entire new cache; no
+    // partial output can be played, even after a previously successful decode.
+    expect_throw<pcm::pcm_cache_limit_exceeded>([&] {
+        stream.prepare(test_source{}, capped_factory((total - 1) * bytes_per_frame), abort);
+    }, "Source one frame over limit was accepted");
+    require(!stream.ready() && test_cache::alive == 0, "Over-limit decode retained PCM");
+    expect_throw<reverse_stream_error>([&] { (void)stream.run(output, abort); },
+                                      "Partial over-limit PCM could be played");
+
+    // A buggy decoder continuously produces valid PCM without EOF.
+    std::size_t calls = 0;
+    const auto endless = [&calls](test_chunk& chunk, test_abort&) {
+        ++calls;
+        chunk.frames = 317;
+        chunk.samples.resize(chunk.frames * 2);
+        return true;
+    };
+    expect_throw<pcm::pcm_cache_limit_exceeded>([&] {
+        stream.prepare(endless, capped_factory(3 * 317 * bytes_per_frame), abort);
+    }, "Endless nonempty decoder was not stopped");
+    require(calls == 4 && !stream.ready() && test_cache::alive == 0,
+            "Endless decoder was not stopped at the first over-limit chunk");
+
+    // A failure while creating the cache must not publish a ready stream.
+    expect_throw<std::bad_alloc>([&] {
+        stream.prepare(test_source{}, [](const test_chunk&) -> std::unique_ptr<test_cache> {
+            throw std::bad_alloc{};
+        }, abort);
+    }, "PCM cache allocation failure ignored");
+    require(!stream.ready() && test_cache::alive == 0, "Allocation failure left a cache");
+
+    test_source source;
+    expect_throw<aborted>([&] {
+        stream.prepare([&](test_chunk& chunk, test_abort& a) {
+            if (source.offset >= 317) a.cancelled = true;
+            return source(chunk, a);
+        }, capped_factory(total * bytes_per_frame), abort);
+    }, "Unknown-length decode cancellation ignored");
+    abort.cancelled = false;
+    require(!stream.ready() && test_cache::alive == 0, "Cancelled capped decode left a cache");
+
+    // A subsequent successful initialization has no stale cap/failure state.
+    stream.prepare(test_source{}, factory, abort);
+    require(stream.run(output, abort), "Could not restart after capped decode failure");
+    verify_chunk(output, 0);
+    stream.reset();
+    require(test_cache::alive == 0, "Unknown-length lifecycle leaked a cache");
+}
+
 } // namespace
 
 void run_reverse_stream_tests() {
@@ -770,5 +841,7 @@ void run_reverse_stream_tests() {
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
+    test_unknown_length_stream();
+    std::cout << "Unknown-length stream lifecycle passed (exact duration, seek, limit, missing EOF, cancellation, allocation failure, reinitialize)\n";
     std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection, queue preservation/rollback, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";
 }

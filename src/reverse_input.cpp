@@ -5,6 +5,7 @@
 #include <foobar2000/SDK/input_impl.h>
 #include <foobar2000/SDK/file_info_impl.h>
 #include <foobar2000/SDK/advconfig_impl.h>
+#include <foobar2000/SDK/file_info_filter.h>
 
 namespace foo_reverser {
 namespace {
@@ -13,6 +14,8 @@ constexpr GUID ram_cache_branch_guid = {
     0xaf44f350, 0xd8c2, 0x4ff1, {0x91, 0xe2, 0xc9, 0x6b, 0x32, 0xd0, 0x65, 0xb1}};
 constexpr GUID ram_cache_limit_guid = {
     0x32e68321, 0xc655, 0x489f, {0xbb, 0x63, 0xf1, 0x09, 0xbe, 0xc3, 0x20, 0xd0}};
+constexpr GUID unknown_cache_limit_guid = {
+    0xf57bd4de, 0xb871, 0x412e, {0x85, 0xcf, 0x90, 0x47, 0xf2, 0xc0, 0x7b, 0x98}};
 
 advconfig_branch_factory cache_preferences_branch(
     "Reverse Player", ram_cache_branch_guid, advconfig_branch::guid_branch_tools, 0);
@@ -20,6 +23,16 @@ advconfig_signed_integer_factory ram_cache_limit_mib(
     "Maximum RAM cache size (MiB)", "foo_reverser.ram_cache_limit_mib",
     ram_cache_limit_guid, ram_cache_branch_guid, 0,
     pcm::default_ram_cache_mib, 0, pcm::max_ram_cache_mib);
+advconfig_signed_integer_factory unknown_cache_limit_mib(
+    "Maximum PCM cache size for unknown-length sources (MiB)",
+    "foo_reverser.unknown_cache_limit_mib", unknown_cache_limit_guid, ram_cache_branch_guid, 1,
+    pcm::default_unknown_cache_mib, pcm::min_unknown_cache_mib, pcm::max_unknown_cache_mib);
+
+void apply_decoded_info(file_info& info, std::uint64_t frames, pcm::pcm_format format) {
+    info.set_length(static_cast<double>(frames) / format.sample_rate);
+    info.info_set_int("samplerate", format.sample_rate);
+    info.info_set_channels_ex(format.channels, format.channel_mask);
+}
 
 // We only claim our own scheme. Keep source decoder selection under
 // foobar2000's input manager (including user-configured priorities).
@@ -117,10 +130,7 @@ public:
         info.info_set("reversed", "yes");
 
         if (const auto* cache = stream_.cache(); cache && subsong == active_subsong_) {
-            const auto format = cache->format();
-            info.set_length(static_cast<double>(cache->frame_count()) / format.sample_rate);
-            info.info_set_int("samplerate", format.sample_rate);
-            info.info_set_channels_ex(format.channels, format.channel_mask);
+            apply_decoded_info(info, cache->frame_count(), cache->format());
         }
     }
 
@@ -134,6 +144,8 @@ public:
     void decode_initialize(t_uint32 subsong, unsigned flags, abort_callback& abort) {
         // initialize() may be called repeatedly, even on a different subsong.
         stream_.reset();
+        legacy_duration_pending_ = false;
+        live_duration_pending_ = false;
         abort.check();
         if (!decoder_) {
             throw exception_io_data();
@@ -141,10 +153,14 @@ public:
         redirect_guard guard;
         file_info_impl info;
         decoder_->get_info(subsong, info, abort);
-        // A complete pass is required. Zero means unknown/infinite in the SDK.
-        if (!std::isfinite(info.get_length()) || info.get_length() <= 0) {
-            pfc::throw_exception_with_message<exception_io_data>(
-                "Reverse Player requires a source with a finite known duration");
+        // The source has already passed the local-file checks in open().
+        // An unknown duration is allowed, but decoding must reach EOF without
+        // exceeding the independently configured total PCM budget.
+        pcm::source_cache_policy policy{};
+        try {
+            policy = pcm::cache_policy_for_source(info.get_length(), unknown_cache_limit_mib.get());
+        } catch (const std::invalid_argument& e) {
+            pfc::throw_exception_with_message<exception_io_data>(e.what());
         }
 
         // Full sequential PCM decoding. No seeking, looping or DoP. Retain
@@ -160,13 +176,18 @@ public:
                 [this](audio_chunk& chunk, abort_callback& a) {
                     return decoder_->run(chunk, a);
                 },
-                [ram_limit](const audio_chunk& chunk) {
-                    return std::make_unique<sdk_pcm_cache>(chunk.get_spec(), ram_limit);
+                [ram_limit, policy](const audio_chunk& chunk) {
+                    return std::make_unique<sdk_pcm_cache>(chunk.get_spec(), ram_limit,
+                                                          policy.max_pcm_bytes);
                 }, abort);
         } catch (const reverse_stream_error& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());
+        } catch (const pcm::pcm_cache_limit_exceeded& e) {
+            pfc::throw_exception_with_message<exception_io_data>(e.what());
         }
         active_subsong_ = subsong;
+        legacy_duration_pending_ = policy.unknown_duration;
+        live_duration_pending_ = policy.unknown_duration;
     }
 
     bool decode_run(audio_chunk& chunk, abort_callback& abort) {
@@ -187,6 +208,37 @@ public:
 
     bool decode_can_seek() { return stream_.ready(); }
 
+    // Older foobar2000 versions use get_dynamic_info(); 2.25+ can consume
+    // poll_live_info() instead. Both are advisory playback info mechanisms.
+    // Do not write tags or publish anything from an incomplete decode.
+    bool decode_get_dynamic_info(file_info& info, double& timestamp_delta) {
+        const auto* cache = stream_.cache();
+        if (!legacy_duration_pending_ || !cache) return false;
+        apply_decoded_info(info, cache->frame_count(), cache->format());
+        timestamp_delta = 0;
+        legacy_duration_pending_ = false;
+        return true;
+    }
+
+    void decode_poll_live_info(pfc::list_base_t<input_live_info_t>& ret, abort_callback& abort) {
+        const auto* cache = stream_.cache();
+        if (!live_duration_pending_ || !cache) return;
+        abort.check();
+        // The filter can outlive the decoder. Capture only the immutable
+        // decoded information, never the cache pointer or this instance.
+        input_live_info_t event;
+        event.scope = input_live_info_t::scope_info;
+        event.payload = file_info_filter::create(
+            [frames = cache->frame_count(), format = cache->format()]
+            (trackRef, t_filestats, file_info& info) {
+                apply_decoded_info(info, frames, format);
+                return true;
+            });
+        abort.check();
+        ret.add_item(event);
+        live_duration_pending_ = false;
+    }
+
     void retag_set_info(t_uint32, const file_info&, abort_callback&) {
         throw exception_tagging_unsupported();
     }
@@ -200,6 +252,8 @@ private:
     input_decoder::ptr decoder_;
     reverse_stream<sdk_pcm_cache, audio_chunk_impl> stream_;
     t_uint32 active_subsong_ = 0;
+    bool legacy_duration_pending_ = false;
+    bool live_duration_pending_ = false;
 };
 
 static input_factory_t<reverse_input, input_entry::flag_redirect> reverse_input_factory;
