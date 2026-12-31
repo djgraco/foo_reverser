@@ -47,14 +47,15 @@ struct source_cache_policy {
     std::uint64_t max_pcm_bytes;
 };
 
-// Only call after validating that the source is an allowed local file.
+// Only call after validating that the source is an allowed file.
 // The SDK uses zero for an unknown/infinite duration, not a negative value.
-inline source_cache_policy cache_policy_for_source(double duration, std::int64_t unknown_mib) {
+inline source_cache_policy cache_policy_for_source(double duration, std::int64_t unknown_mib,
+                                                   bool http_source = false) {
     if (!std::isfinite(duration) || duration < 0) {
         throw std::invalid_argument("Reverse Player source reported an invalid duration");
     }
-    if (duration == 0) {
-        return {true, unknown_cache_limit_bytes(unknown_mib)};
+    if (duration == 0 || http_source) {
+        return {duration == 0, unknown_cache_limit_bytes(unknown_mib)};
     }
     return {false, max_supported_pcm_bytes};
 }
@@ -62,7 +63,7 @@ inline source_cache_policy cache_policy_for_source(double duration, std::int64_t
 class pcm_cache_limit_exceeded final : public std::runtime_error {
 public:
     pcm_cache_limit_exceeded()
-        : std::runtime_error("Reverse Player: maximum PCM cache size for unknown-length sources exceeded "
+        : std::runtime_error("Reverse Player: maximum PCM cache size for unknown-length or HTTP sources exceeded "
                              "(see Preferences > Advanced > Tools > Reverse Player)") {}
 };
 

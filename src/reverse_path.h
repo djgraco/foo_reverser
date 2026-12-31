@@ -1,10 +1,13 @@
 #pragma once
 
+#include "http_source.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace foo_reverser {
 
@@ -16,7 +19,7 @@ inline bool is_reverse_path(std::string_view path) noexcept {
 }
 
 // Initially accept canonical drive-rooted Windows file paths, including the
-// extended-length drive form. UNC paths, URLs, other virtual schemes, relative
+// extended-length drive form. UNC paths, other virtual schemes, relative
 // paths and nested reverser paths are deliberately excluded.
 inline bool is_local_source_path(std::string_view path) noexcept {
     if (!path.starts_with(local_file_scheme) ||
@@ -41,8 +44,8 @@ inline bool is_local_source_path(std::string_view path) noexcept {
 // URL has no source extension, nested separators, spaces or ambiguous escapes.
 // Subsong IDs are carried separately by foobar2000's playable_location.
 inline std::string make_reverse_path(std::string_view source) {
-    if (!is_local_source_path(source)) {
-        throw std::invalid_argument("Reverse Player requires a local file path");
+    if (!is_local_source_path(source) && !http::is_file_url(source)) {
+        throw std::invalid_argument("Reverse Player requires a local file or HTTP/HTTPS file URL");
     }
 
     constexpr std::string_view digits = "0123456789abcdef";
@@ -84,8 +87,8 @@ inline std::string get_source_path(std::string_view path) {
         }
         source.push_back(static_cast<char>(static_cast<unsigned char>((high << 4) | low)));
     }
-    if (!is_local_source_path(source)) {
-        throw std::invalid_argument("Reverse Player requires a local file path");
+    if (!is_local_source_path(source) && !http::is_file_url(source)) {
+        throw std::invalid_argument("Reverse Player requires a local file or HTTP/HTTPS file URL");
     }
     return source;
 }
@@ -94,6 +97,10 @@ inline std::string get_source_path(std::string_view path) {
 // Both Windows separator forms are accepted; keep the extension and the
 // original filename bytes, including spaces and non-ASCII characters.
 inline std::string_view source_filename(std::string_view source) noexcept {
+    if (http::is_source(source)) {
+        const auto name = http::filename(source);
+        return name.empty() ? std::string_view("HTTP audio") : name;
+    }
     const auto separator = source.find_last_of("\\/");
     return separator == std::string_view::npos ? source : source.substr(separator + 1);
 }
@@ -123,13 +130,17 @@ struct reverse_location {
 };
 
 inline reverse_location toggle_reverse_location(std::string_view path, std::uint32_t subsong) {
-    return {is_reverse_path(path) ? get_source_path(path) : make_reverse_path(path), subsong};
+    const bool reversed = is_reverse_path(path);
+    auto source = reversed ? get_source_path(path) : std::string(path);
+    if (http::is_source(source) && subsong != 0)
+        throw std::invalid_argument("Reverse Player supports only single-subsong HTTP files");
+    return {reversed ? std::move(source) : make_reverse_path(source), subsong};
 }
 
 // For quick menu availability checks only; exact URL validation is performed
 // by toggle_reverse_location() before any playlist is created.
-inline bool can_toggle_location(std::string_view path) noexcept {
-    return is_local_source_path(path) || is_reverse_path(path);
+inline bool can_toggle_location(std::string_view path, std::uint32_t subsong = 0) noexcept {
+    return is_local_source_path(path) || (subsong == 0 && http::is_file_url(path)) || is_reverse_path(path);
 }
 
 // The configured order only changes the mapping from destination index to

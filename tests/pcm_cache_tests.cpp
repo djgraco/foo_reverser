@@ -301,6 +301,12 @@ void test_unknown_cache_limit_config() {
     const auto known = cache_policy_for_source(0.001, 1);
     require(!known.unknown_duration && known.max_pcm_bytes == max_supported_pcm_bytes,
             "Positive duration was subject to the unknown-source cap");
+    const auto http_known = cache_policy_for_source(0.001, 1, true);
+    const auto http_unknown = cache_policy_for_source(0.0, 1, true);
+    require(!http_known.unknown_duration && http_known.max_pcm_bytes == mib,
+            "Known-duration HTTP source bypassed PCM cap");
+    require(http_unknown.unknown_duration && http_unknown.max_pcm_bytes == mib,
+            "Unknown-duration HTTP source bypassed PCM cap");
     for (double duration : {-1.0, (std::numeric_limits<double>::quiet_NaN)(),
                            (std::numeric_limits<double>::infinity)(),
                            -(std::numeric_limits<double>::infinity)()}) {

@@ -428,7 +428,7 @@ void test_paths() {
     const std::array<std::string, 10> bad_sources{
         "", "C:\\foo.wav", "file://C:track.wav", "file://C:\\",
         "file://", R"(file://\\server\share\track.wav)",
-        R"(file://\\?\UNC\server\share\track.wav)", "https://example.test/track.wav",
+        R"(file://\\?\UNC\server\share\track.wav)", "https://user@example.test/track.wav",
         make_reverse_path(sources[0]), std::string("file://C:/abc\0def", 17)
     };
     for (const auto& source : bad_sources) {
@@ -437,7 +437,7 @@ void test_paths() {
     }
 
     // Encode invalid payloads independently to exercise the parser, not just
-    // the URL builder. Reverser paths must never recurse or open a remote URL.
+    // the URL builder. Reverser paths must never recurse or open an unsupported URL.
     for (const auto& source : bad_sources) {
         std::string encoded{reverse_scheme};
         for (const unsigned char c : source) {
@@ -559,7 +559,7 @@ void test_toggle_locations() {
                                         "Invalid selection index accepted");
     }
 
-    constexpr std::string_view network = "https://example.test/stream";
+    constexpr std::string_view network = "ftp://example.test/stream";
     require(!can_toggle_location(network), "Unsupported network source enabled");
     expect_throw<std::invalid_argument>([&] { (void)toggle_reverse_location(network, 0); },
                                        "Unsupported selection entry accepted");
@@ -595,6 +595,160 @@ struct test_abort {
     bool cancelled = false;
     void check() const { if (cancelled) throw aborted(); }
 };
+
+void test_http_sources() {
+    using namespace foo_reverser::http;
+    for (const auto url : {"http://example.test/t.wav", "HTTPS://example.test:443/f%20x.FLAC?secret=1",
+                           "http://[::1]:8080/a.mp3", "https://example.test/?file=track"}) {
+        require(is_file_url(url) && can_toggle_location(url), "Valid HTTP URL rejected");
+        require(!can_toggle_location(url, 1), "HTTP subsong menu enabled");
+        const auto reversed = toggle_reverse_location(url, 0);
+        require(toggle_reverse_location(reversed.path, 0).path == url, "HTTP URL changed on toggle");
+        expect_throw<std::invalid_argument>([&] { (void)toggle_reverse_location(url, 1); },
+                                            "HTTP subsong accepted");
+        expect_throw<std::invalid_argument>([&] { (void)toggle_reverse_location(reversed.path, 1); },
+                                            "Reversed HTTP subsong accepted");
+    }
+    for (const auto url : {"http://", "https:///x", "https://a@b/x", "http://a%40b/x",
+                          "https://b:65536/x", "https://b:0/x", "https://b:/x",
+                          "https://[::1/x", "http://b\\x", "https://b/a b",
+                          "http://b/a\n", "https://b/a.M3U8?x=3", "https://b/a.pls",
+                          "ftp://example.test/a.wav"}) {
+        require(!can_toggle_location(url), "Unsupported HTTP URL enabled");
+        expect_throw<std::invalid_argument>([&] { (void)make_reverse_path(url); }, "Bad URL accepted");
+    }
+    require(source_filename("https://example.test/recording.wav?token=hidden#x") == "recording.wav",
+            "HTTP query or fragment leaked into title");
+    require(source_filename("https://example.test?token=hidden") == "HTTP audio", "Missing title fallback");
+    require(extension("https://example.test/t.FLAC?x=.mp3") == "flac", "Incorrect HTTP extension");
+    require(extension("https://example.test/t.w%61v").empty(), "Unsafe extension accepted");
+    require(decoder_extension("https://cdn.test/file", "https://example.test/a.FLAC", "") == "flac",
+            "Original extension fallback failed");
+    require(decoder_extension("https://cdn.test/file", "https://example.test/file", "Audio/WAV; x=1") == "wav",
+            "MIME extension fallback failed");
+    require(decoder_extension("https://cdn.test/file.opus", "https://example.test/a.flac", "audio/flac") == "opus",
+            "Final URL extension not preferred");
+
+    constexpr auto mib = 1024ull * 1024;
+    require(download_limit_bytes(default_download_mib) == 2048 * mib, "Default HTTP cap wrong");
+    require(download_limit_bytes(-1) == mib && download_limit_bytes(100000) == 65536 * mib,
+            "HTTP cap bounds wrong");
+    const std::string url = "https://example.test/a.wav";
+    response good;
+    good.final_url = "https://cdn.example.test/a.wav";
+    good.status = "200 OK";
+    good.content_length = " 1024\t";
+    good.content_type = "audio/wav";
+    good.sdk_size = 1024;
+    require(validate_response(url, good, 1024) == 1024, "Exact limit rejected");
+    auto no_sdk_size = good;
+    no_sdk_size.sdk_size.reset();
+    require(validate_response(url, no_sdk_size, 1024) == 1024, "Valid CL without SDK size rejected");
+    auto check_bad = [&](auto mutate) {
+        auto r = good;
+        mutate(r);
+        expect_throw<source_error>([&] { (void)validate_response(url, r, 1024); },
+                                   "Unsafe HTTP response accepted");
+    };
+    for (auto v : {"", "0", "-1", "+1024", "1024, 1024", "1024\r\n1024",
+                   "18446744073709551616", "1025", "junk"})
+        check_bad([&](response& r) { r.content_length = v; });
+    for (auto v : {"206 Partial Content", "204", "302 Found", "ICY 200 OK", "2000"})
+        check_bad([&](response& r) { r.status = v; });
+    for (auto v : {"http://example.test/a.wav", "file://C:/a.wav", "https://user@host/a.wav",
+                   "https://host/a.m3u8", ""})
+        check_bad([&](response& r) { r.final_url = v; });
+    for (auto v : {"audio/x-mpegurl", "application/vnd.apple.mpegurl; charset=utf-8",
+                   "text/html", "application/dash+xml", "application/json",
+                   "audio/wav\r\naudio/wav"})
+        check_bad([&](response& r) { r.content_type = v; });
+    check_bad([](response& r) { r.icy = true; });
+    check_bad([](response& r) { r.transfer_encoding = true; });
+    check_bad([](response& r) { r.content_range = true; });
+    check_bad([](response& r) { r.content_encoding = "gzip"; });
+    check_bad([](response& r) { r.sdk_size = 1023; });
+    auto identity = good;
+    identity.content_encoding = "Identity";
+    require(validate_response(url, identity, 1024) == 1024, "Identity encoding rejected");
+    auto large = good;
+    large.content_length = "5368709120";
+    large.sdk_size = 5ull * 1024 * mib;
+    require(validate_response(url, large, download_limit_bytes(8192)) == *large.sdk_size,
+            "64-bit HTTP size truncated");
+}
+
+void test_http_download() {
+    using namespace foo_reverser::http;
+    test_abort abort;
+    std::vector<std::byte> source(150123), destination;
+    for (std::size_t i = 0; i < source.size(); ++i)
+        source[i] = static_cast<std::byte>(i % 251);
+    std::size_t pos = 0;
+    auto read = [&](void* p, std::size_t wanted) {
+        auto n = (std::min)({wanted, std::size_t{12345}, source.size() - pos});
+        std::copy_n(source.data() + pos, n, static_cast<std::byte*>(p));
+        pos += n;
+        return n;
+    };
+    auto write = [&](const void* p, std::size_t n) {
+        auto data = static_cast<const std::byte*>(p);
+        destination.insert(destination.end(), data, data + n);
+    };
+    download_exact(source.size(), read, write, abort);
+    require(destination == source, "HTTP snapshot changed bytes");
+    pos = 0; destination.clear();
+    expect_throw<source_error>([&] { download_exact(source.size() + 1, read, write, abort); },
+                               "Truncated HTTP body accepted");
+    pos = 0; destination.clear();
+    expect_throw<source_error>([&] { download_exact(source.size() - 1, read, write, abort); },
+                               "Oversized HTTP body accepted");
+    require(destination.size() == source.size() - 1, "Wrote beyond Content-Length");
+    pos = 0; destination.clear(); abort.cancelled = true;
+    expect_throw<aborted>([&] { download_exact(source.size(), read, write, abort); }, "Abort ignored");
+    require(pos == 0 && destination.empty(), "Read/write after abort");
+    abort.cancelled = false;
+    expect_throw<aborted>([&] {
+        download_exact(source.size(), [&](void* p, std::size_t n) {
+            const auto count = read(p, n);
+            abort.cancelled = true;
+            return count;
+        }, write, abort);
+    }, "Mid-read abort ignored");
+    require(destination.empty(), "Wrote after mid-read abort");
+    abort.cancelled = false; pos = 0;
+    expect_throw<std::bad_alloc>([&] {
+        download_exact(source.size(), read, [](const void*, std::size_t) { throw std::bad_alloc(); }, abort);
+    }, "Allocation failure in snapshot writer swallowed");
+    pos = 0;
+    expect_throw<std::runtime_error>([&] {
+        download_exact(source.size(), read, [](const void*, std::size_t) {
+            throw std::runtime_error("write error");
+        }, abort);
+    }, "HTTP write failure swallowed");
+    expect_throw<std::runtime_error>([&] {
+        download_exact(source.size(), [](void*, std::size_t) -> std::size_t {
+            throw std::runtime_error("read error");
+        }, write, abort);
+    }, "HTTP read failure swallowed");
+    expect_throw<source_error>([&] {
+        download_exact(10, [](void*, std::size_t n) { return n + 1; }, write, abort);
+    }, "Invalid read count accepted");
+    // Simulate a 5 GiB transfer without allocating it or writing it to disk.
+    constexpr std::uint64_t total = 5ull * 1024 * 1024 * 1024 + 17;
+    std::uint64_t received = 0, written = 0;
+    download_exact(total, [&](void*, std::size_t n) {
+        auto count = static_cast<std::size_t>((std::min)(total - received, std::uint64_t(n)));
+        received += count;
+        return count;
+    }, [&](const void*, std::size_t n) {
+        require(n <= 65536, "Unbounded HTTP copy buffer");
+        written += n;
+    }, abort);
+    require(received == total && written == total, "Large HTTP snapshot count truncated");
+    pos = 0; destination.clear();
+    download_exact(source.size(), read, write, abort);
+    require(destination == source, "HTTP retry failed");
+}
 
 struct test_chunk {
     pcm::pcm_format spec{48000, 2, 3};
@@ -836,6 +990,9 @@ void run_reverse_stream_tests() {
     test_one_shot_playback();
     test_replace_selection();
     test_paths();
+    test_http_sources();
+    test_http_download();
+    std::cout << "HTTP URL, response policy, snapshot byte copy, cancellation, failure, retry and 64-bit transfer tests passed\n";
     test_source_title();
     test_toggle_locations();
     test_seek();

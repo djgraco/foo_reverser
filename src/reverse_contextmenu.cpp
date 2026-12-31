@@ -188,7 +188,7 @@ public:
         // Never open files on the UI thread while constructing the menu.
         // Fail the whole selection rather than silently dropping tracks.
         for (const auto& track : tracks) {
-            if (!track || !can_toggle_location(track->get_path())) {
+            if (!track || !can_toggle_location(track->get_path(), track->get_subsong_index())) {
                 flags = FLAG_DISABLED_GRAYED;
                 break;
             }
@@ -209,9 +209,9 @@ public:
             const bool reverse_order = get_reverse_playlist_order();
             for (std::size_t i = 0; i < count; ++i) {
                 const auto track = tracks.get_item(playlist_source_index(i, count, reverse_order));
-                if (!track || !can_toggle_location(track->get_path())) {
+                if (!track || !can_toggle_location(track->get_path(), track->get_subsong_index())) {
                     throw std::invalid_argument(
-                        "All selected tracks must be local files or Reverse Player entries");
+                        "All selected tracks must be local files, HTTP/HTTPS file URLs or Reverse Player entries");
                 }
                 const auto location = toggle_reverse_location(
                     track->get_path(), track->get_subsong_index());
@@ -319,7 +319,7 @@ metadb_handle_ptr main_playback_target(playlist_manager& playlists) {
 }
 
 bool can_play_reverse(const metadb_handle_ptr& source) {
-    return source && can_toggle_location(source->get_path());
+    return source && can_toggle_location(source->get_path(), source->get_subsong_index());
 }
 
 // One-shot playback uses exactly the same virtual handle as Reverse does,
