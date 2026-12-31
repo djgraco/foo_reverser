@@ -117,12 +117,24 @@ inline std::string_view mime_type(std::string_view value) noexcept {
     return trim(value.substr(0, value.find(';')));
 }
 
+// Script and generic download suffixes describe the endpoint, not the audio.
+// Keep real/unknown format extensions for third-party inputs; for a generic
+// endpoint use an original format suffix or the MIME type instead.
+inline bool generic_endpoint_extension(std::string_view ext) noexcept {
+    for (const auto value : {"php", "php3", "php4", "php5", "php7", "php8", "phtml",
+                             "asp", "aspx", "ashx", "jsp", "jspx", "cgi", "fcgi",
+                             "html", "htm", "shtml", "pl", "py", "action", "do",
+                             "bin", "download"})
+        if (ext == value) return true;
+    return false;
+}
+
 // MIME fallback for extensionless URLs or redirects from generic endpoints.
 inline std::string decoder_extension(std::string_view final_url, std::string_view original,
                                      std::string_view mime) {
     auto ext = extension(final_url);
-    if (ext.empty()) ext = extension(original);
-    if (!ext.empty()) return ext;
+    if (ext.empty() || generic_endpoint_extension(ext)) ext = extension(original);
+    if (!ext.empty() && !generic_endpoint_extension(ext)) return ext;
     mime = mime_type(mime);
     if (equals_ci(mime, "audio/flac") || equals_ci(mime, "audio/x-flac")) return "flac";
     if (equals_ci(mime, "audio/mpeg")) return "mp3";
@@ -167,22 +179,97 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-inline std::uint64_t parse_length(std::string_view s) {
-    s = trim(s);
+// SDK versions may expose just the status code/reason or the full status
+// line, including an optional line terminator. Accept one well-formed status
+// only; never search for a substring such as "200" in arbitrary text.
+inline std::optional<unsigned> status_code(std::string_view line) noexcept {
+    line = trim(line);
+    if (line.ends_with("\r\n")) line.remove_suffix(2);
+    else if (line.ends_with("\n")) line.remove_suffix(1);
+    line = trim(line);
+    for (unsigned char c : line)
+        if ((c < 32 && c != '\t') || c == 127) return std::nullopt;
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (line.starts_with("HTTP/")) {
+        const auto sep = line.find_first_of(" \t");
+        if (sep == std::string_view::npos) return std::nullopt;
+        const auto version = line.substr(5, sep - 5);
+        // HTTP/1.1, HTTP/2, HTTP/2.0, HTTP/3, etc.
+        if (!((version.size() == 1 && digit(version[0])) ||
+              (version.size() == 3 && digit(version[0]) && version[1] == '.' && digit(version[2]))))
+            return std::nullopt;
+        line = trim(line.substr(sep));
+    }
+    if (line.size() < 3 || !digit(line[0]) || !digit(line[1]) || !digit(line[2]) ||
+        (line.size() > 3 && line[3] != ' ' && line[3] != '\t')) return std::nullopt;
+    const auto code = static_cast<unsigned>(line[0] - '0') * 100u +
+                      static_cast<unsigned>(line[1] - '0') * 10u +
+                      static_cast<unsigned>(line[2] - '0');
+    if (code < 100 || code > 599) return std::nullopt;
+    return code;
+}
+
+// Useful diagnostics without printing URLs or arbitrary header values. The
+// unrecognized status line is bounded, stripped of raw controls and redacted
+// if it contains URL/query/credential markers.
+inline std::string status_description(std::string_view line) {
+    if (const auto code = status_code(line)) return "HTTP " + std::to_string(*code);
+    if (trim(line).empty()) return "empty status line";
+    if (line.find("://") != std::string_view::npos || line.find_first_of("?@") != std::string_view::npos)
+        return "unrecognized status line (redacted)";
+    std::string result = "unrecognized status line: ";
+    constexpr std::size_t max_chars = 80;
+    for (unsigned char c : line.substr(0, max_chars)) {
+        if (c == '\r') result += "\\r";
+        else if (c == '\n') result += "\\n";
+        else if (c == '\t') result += "\\t";
+        else result += c >= 32 && c < 127 ? static_cast<char>(c) : '.';
+    }
+    if (line.size() > max_chars) result += "...";
+    return result;
+}
+
+inline std::optional<std::uint64_t> parse_decimal(std::string_view s) noexcept {
+    if (s.empty()) return std::nullopt;
     std::uint64_t n = 0;
     for (char c : s) {
         if (c < '0' || c > '9' || n > ((std::numeric_limits<std::uint64_t>::max)() -
-                static_cast<unsigned>(c - '0')) / 10u)
-            throw source_error("Reverse Player: invalid HTTP Content-Length");
+                static_cast<unsigned>(c - '0')) / 10u) return std::nullopt;
         n = n * 10u + static_cast<unsigned>(c - '0');
     }
-    if (!n) throw source_error("Reverse Player: HTTP source has no positive Content-Length");
     return n;
+}
+
+inline std::uint64_t parse_length(std::string_view s) {
+    s = trim(s);
+    if (s.empty()) throw source_error("Reverse Player: HTTP source has no positive Content-Length");
+    const auto n = parse_decimal(s);
+    if (!n) throw source_error("Reverse Player: invalid HTTP Content-Length");
+    if (!*n) throw source_error("Reverse Player: HTTP source has no positive Content-Length");
+    return *n;
+}
+
+// A 206 response is usable only if the single byte range is the entire
+// representation, from byte zero through total-1, and its body length agrees.
+// Unknown totals, multipart/duplicate ranges and arithmetic overflow fail.
+inline bool complete_content_range(std::string_view range, std::uint64_t length) noexcept {
+    range = trim(range);
+    if (!starts_ci(range, "bytes ")) return false;
+    range = trim(range.substr(6));
+    const auto dash = range.find('-');
+    const auto slash = range.find('/');
+    if (dash == std::string_view::npos || slash == std::string_view::npos || slash <= dash) return false;
+    const auto first = parse_decimal(range.substr(0, dash));
+    const auto last = parse_decimal(range.substr(dash + 1, slash - dash - 1));
+    const auto total = parse_decimal(range.substr(slash + 1));
+    return first && last && total && *total != 0 && *first == 0 &&
+           *last == *total - 1 && *total == length;
 }
 
 struct response {
     std::string final_url, status, content_length, content_type, content_encoding;
-    bool transfer_encoding = false, content_range = false, icy = false;
+    bool transfer_encoding = false, icy = false;
+    std::optional<std::string> content_range;
     std::optional<std::uint64_t> sdk_size;
 };
 
@@ -190,16 +277,24 @@ inline std::uint64_t validate_response(std::string_view original, const response
                                        std::uint64_t limit) {
     if (!is_source(original) || !is_source(r.final_url) || (is_https(original) && !is_https(r.final_url)))
         throw source_error("Reverse Player: unsupported HTTP redirect destination");
-    if (r.status != "200" && !r.status.starts_with("200 "))
-        throw source_error("Reverse Player: HTTP source requires a complete 200 response");
-    if (r.transfer_encoding || r.content_range ||
+    const auto code = status_code(r.status);
+    if (!code || (*code != 200 && *code != 206))
+        throw source_error("Reverse Player: HTTP source requires a complete response (" +
+                           status_description(r.status) + ")");
+    if (r.transfer_encoding ||
         (!r.content_encoding.empty() && !equals_ci(trim(r.content_encoding), "identity")))
-        throw source_error("Reverse Player: chunked, partial or encoded HTTP responses are unsupported");
+        throw source_error("Reverse Player: chunked or encoded HTTP responses are unsupported");
+    if (equals_ci(mime_type(r.content_type), "multipart/byteranges"))
+        throw source_error("Reverse Player: multipart HTTP ranges are unsupported");
     if (r.icy || playlist_path(original) || playlist_path(r.final_url) || unsupported_mime(r.content_type))
         throw source_error("Reverse Player: live HTTP streams and playlists are unsupported");
     if (r.content_type.find_first_of("\r\n") != std::string::npos)
         throw source_error("Reverse Player: ambiguous HTTP Content-Type");
     const auto length = parse_length(r.content_length);
+    if (*code == 200 && r.content_range)
+        throw source_error("Reverse Player: unexpected Content-Range in HTTP 200 response");
+    if (*code == 206 && (!r.content_range || !complete_content_range(*r.content_range, length)))
+        throw source_error("Reverse Player: HTTP 206 response does not cover the complete file");
     if (r.sdk_size && *r.sdk_size != length)
         throw source_error("Reverse Player: inconsistent HTTP source size");
     if (length > limit)

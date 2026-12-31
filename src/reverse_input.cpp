@@ -103,7 +103,8 @@ http_snapshot download_http(const std::string& url, std::uint64_t limit, abort_c
     header("Content-Encoding", response.content_encoding);
     std::string ignored;
     response.transfer_encoding = header("Transfer-Encoding", ignored);
-    response.content_range = header("Content-Range", ignored);
+    std::string range;
+    if (header("Content-Range", range)) response.content_range = std::move(range);
     response.icy = header("icy-metaint", ignored) || header("icy-name", ignored) ||
                    header("icy-br", ignored) || header("icy-url", ignored) ||
                    header("icy-genre", ignored) || header("icy-description", ignored);

@@ -690,6 +690,16 @@ void test_http_sources() {
             "MIME extension fallback failed");
     require(decoder_extension("https://cdn.test/file.opus", "https://example.test/a.flac", "audio/flac") == "opus",
             "Final URL extension not preferred");
+    require(decoder_extension("https://example.test/download.php?id=23", "https://example.test/download.php?id=23",
+                              "Audio/MPEG") == "mp3", "PHP endpoint did not use audio MIME");
+    require(decoder_extension("https://cdn.test/download.php", "https://example.test/a.ogg", "audio/mpeg") == "ogg",
+            "Original audio extension lost on script redirect");
+    require(decoder_extension("https://cdn.test/file.aspx", "https://example.test/download.cgi", "audio/flac") == "flac",
+            "Generic endpoint did not use MIME fallback");
+    require(decoder_extension("https://cdn.test/file.php", "https://example.test/download.php", "").empty(),
+            "Script extension misidentified as audio format");
+    require(decoder_extension("https://cdn.test/file.xyz", "https://example.test/download.php", "") == "xyz",
+            "Third-party audio extension lost");
 
     constexpr auto mib = 1024ull * 1024;
     require(download_limit_bytes(default_download_mib) == 2048 * mib, "Default HTTP cap wrong");
@@ -703,6 +713,23 @@ void test_http_sources() {
     good.content_type = "audio/wav";
     good.sdk_size = 1024;
     require(validate_response(url, good, 1024) == 1024, "Exact limit rejected");
+    for (auto v : {"200", "200 OK", "HTTP/1.0 200 OK", "HTTP/1.1 200 OK\r\n",
+                   "HTTP/2 200", "HTTP/2.0 200 ", "HTTP/3 200\n", " 200\tOK ",
+                   "HTTP/1.1\t200 OK"}) {
+        auto r = good;
+        r.status = v;
+        require(status_code(r.status) == 200u && validate_response(url, r, 1024) == 1024,
+                "Valid HTTP 200 status representation rejected");
+    }
+    require(status_code("HTTP/2 206 Partial Content") == 206u, "Full HTTP 206 status not parsed");
+    require(status_description("HTTP/1.1 204 No Content") == "HTTP 204", "Status diagnostic lost numeric code");
+    require(status_description("") == "empty status line", "Missing status diagnostic unclear");
+    const auto bad_status = status_description("HTTP/1.1 invalid\r\nvalue");
+    require(bad_status.find('\r') == std::string::npos && bad_status.find('\n') == std::string::npos &&
+            bad_status.find("\\r\\n") != std::string::npos, "Raw controls in status diagnostic");
+    require(status_description("https://example.test/file?token=hidden").find("hidden") == std::string::npos,
+            "Sensitive URL in invalid status diagnostic");
+    require(status_description(std::string(200, 'x')).size() < 120, "Unbounded invalid status diagnostic");
     auto no_sdk_size = good;
     no_sdk_size.sdk_size.reset();
     require(validate_response(url, no_sdk_size, 1024) == 1024, "Valid CL without SDK size rejected");
@@ -715,7 +742,10 @@ void test_http_sources() {
     for (auto v : {"", "0", "-1", "+1024", "1024, 1024", "1024\r\n1024",
                    "18446744073709551616", "1025", "junk"})
         check_bad([&](response& r) { r.content_length = v; });
-    for (auto v : {"206 Partial Content", "204", "302 Found", "ICY 200 OK", "2000"})
+    for (auto v : {"", "OK", "206 Partial Content", "204", "302 Found", "ICY 200 OK", "2000",
+                   "HTTP/1.1 2000 OK", "HTTP/1.1 20 OK", "HTTP/1 020 OK", "HTTP/foo 200 OK",
+                   "HTTP/1.1 200OK", "error 200 OK", "HTTP/1.1 200 OK\r\nHTTP/1.1 500 Error",
+                   "HTTP/1.1 200 OK\r\n\r\n", "200 OK\rBad"})
         check_bad([&](response& r) { r.status = v; });
     for (auto v : {"http://example.test/a.wav", "file://C:/a.wav", "https://user@host/a.wav",
                    "https://host/a.m3u8", ""})
@@ -726,7 +756,8 @@ void test_http_sources() {
         check_bad([&](response& r) { r.content_type = v; });
     check_bad([](response& r) { r.icy = true; });
     check_bad([](response& r) { r.transfer_encoding = true; });
-    check_bad([](response& r) { r.content_range = true; });
+    check_bad([](response& r) { r.content_range = "bytes 0-1023/1024"; });
+    check_bad([](response& r) { r.content_range = ""; });
     check_bad([](response& r) { r.content_encoding = "gzip"; });
     check_bad([](response& r) { r.sdk_size = 1023; });
     auto identity = good;
@@ -737,6 +768,59 @@ void test_http_sources() {
     large.sdk_size = 5ull * 1024 * mib;
     require(validate_response(url, large, download_limit_bytes(8192)) == *large.sdk_size,
             "64-bit HTTP size truncated");
+
+    auto full_range = good;
+    full_range.status = "HTTP/1.1 206 Partial Content";
+    full_range.content_range = "bytes 0-1023/1024";
+    require(validate_response(url, full_range, 1024) == 1024, "Complete single range rejected");
+    full_range.status = "206 Partial Content";
+    full_range.content_range = " Bytes 0-1023/1024\t";
+    full_range.sdk_size.reset();
+    require(validate_response(url, full_range, 1024) == 1024, "Full range with no SDK size rejected");
+    for (auto v : {"", "bytes 1-1024/1025", "bytes 0-511/1024", "bytes 0-1024/1024",
+                   "bytes 0-1023/*", "bytes */1024", "bytes 0-1023/0", "bytes 0-1023/1025",
+                   "bytes -1023/1024", "items 0-1023/1024", "bytes 0-1023/1024, bytes 0-1023/1024",
+                   "bytes 0-1023/1024\r\nbytes 0-1023/1024", "bytes 0-1023/18446744073709551616",
+                   "bytes 0-18446744073709551615/18446744073709551615", "bytes 0 -1023/1024",
+                   "bytes 0-1023/1024/1024", "bytes 0-1023/+1024"}) {
+        full_range.content_range = v;
+        expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); },
+                                   "Incomplete or malformed HTTP range accepted");
+    }
+    full_range.content_range.reset();
+    try {
+        (void)validate_response(url, full_range, 1024);
+        require(false, "206 without a Content-Range accepted");
+    } catch (const source_error& e) {
+        require(std::string_view(e.what()).find("206") != std::string_view::npos,
+                "206 failure did not report status");
+    }
+    full_range.content_range = "bytes 0-1023/1024";
+    full_range.sdk_size = 512;
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); },
+                               "206 with inconsistent SDK size accepted");
+    full_range.sdk_size = 1024;
+    full_range.content_type = "multipart/byteranges; boundary=x";
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); }, "Multipart range accepted");
+    full_range.content_type = "audio/wav";
+    full_range.transfer_encoding = true;
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); }, "Chunked full range accepted");
+    full_range.transfer_encoding = false;
+    full_range.content_encoding = "gzip";
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); }, "Encoded full range accepted");
+    full_range.content_encoding.clear();
+    full_range.icy = true;
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1024); }, "ICY full range accepted");
+    full_range.icy = false;
+    expect_throw<source_error>([&] { (void)validate_response(url, full_range, 1023); }, "Oversize full range accepted");
+    full_range.content_length = "1";
+    full_range.content_range = "bytes 0-0/1";
+    full_range.sdk_size = 1;
+    require(validate_response(url, full_range, 1) == 1, "One-byte full range rejected");
+    large.status = "HTTP/2 206";
+    large.content_range = "bytes 0-5368709119/5368709120";
+    require(validate_response(url, large, download_limit_bytes(8192)) == *large.sdk_size,
+            "64-bit complete range truncated");
 }
 
 void test_http_download() {
@@ -1189,7 +1273,7 @@ void run_reverse_stream_tests() {
     test_network_file_policy();
     test_http_sources();
     test_http_download();
-    std::cout << "HTTP URL, response policy, snapshot byte copy, cancellation, failure, retry and 64-bit transfer tests passed\n";
+    std::cout << "HTTP URL, status normalization, complete range response policy, MIME fallback, snapshot byte copy, cancellation, failure, retry and 64-bit transfer tests passed\n";
     test_source_title();
     test_toggle_locations();
     test_seek();
