@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+- Added support for files on network shares (UNC paths).
+- Added source-change checks when preparing audio from network shares.
 - Support bounded HTTP/HTTPS file snapshots: download the full validated response to temporary local storage before audio decoding; reject live, partial and unbounded responses.
 - Add an independent maximum HTTP download size (2048 MiB default), and apply the existing total PCM limit to all HTTP sources without changing its stored setting or default.
-
 - Allow local audio files with an unknown duration by decoding to EOF, with a configurable total PCM cache limit (8192 MiB by default) independent of the existing RAM cache limit. Internet streams remain unsupported.
 - Report the calculated duration from the completed reverse cache and request a playback information update for initially unknown-length sources.
 

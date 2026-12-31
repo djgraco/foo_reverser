@@ -19,7 +19,7 @@ inline bool is_reverse_path(std::string_view path) noexcept {
 }
 
 // Initially accept canonical drive-rooted Windows file paths, including the
-// extended-length drive form. UNC paths, other virtual schemes, relative
+// extended-length drive form. UNC is classified separately; virtual schemes, relative
 // paths and nested reverser paths are deliberately excluded.
 inline bool is_local_source_path(std::string_view path) noexcept {
     if (!path.starts_with(local_file_scheme) ||
@@ -40,12 +40,48 @@ inline bool is_local_source_path(std::string_view path) noexcept {
            (name[2] == '\\' || name[2] == '/');
 }
 
+// UNC is a Windows filesystem path, not an Internet media URI. Accept
+// ordinary and extended-length server/share/file forms; reject roots,
+// devices, named pipes, empty/dot components and alternate data streams.
+inline bool is_unc_source_path(std::string_view path) noexcept {
+    if (!path.starts_with(local_file_scheme)) return false;
+    auto name = path.substr(local_file_scheme.size());
+    const auto separator = [](char c) { return c == '\\' || c == '/'; };
+    if (name.starts_with(R"(\\?\)")) {
+        name.remove_prefix(4);
+        if (!http::starts_ci(name, "UNC\\")) return false;
+        name.remove_prefix(4);
+    } else {
+        if (name.size() < 2 || !separator(name[0]) || !separator(name[1])) return false;
+        name.remove_prefix(2);
+    }
+    unsigned component = 0;
+    for (;;) {
+        const auto end = name.find_first_of("\\/");
+        const auto part = name.substr(0, end);
+        if (part.empty() || part == "." || part == ".." ||
+            part.find_first_of(":<>\"|?*") != std::string_view::npos) return false;
+        for (unsigned char c : part) if (c < 32 || c == 127) return false;
+        if (component < 2 && (part.back() == '.' || part.back() == ' ')) return false;
+        if (component == 0 && part.find('@') != std::string_view::npos) return false;
+        if (component == 1 && (http::equals_ci(part, "IPC$") ||
+            http::equals_ci(part, "pipe") || http::equals_ci(part, "mailslot"))) return false;
+        if (component < 3) ++component;
+        if (end == std::string_view::npos) return component >= 3;
+        name.remove_prefix(end + 1);
+    }
+}
+
+inline bool is_windows_file_source(std::string_view path) noexcept {
+    return is_local_source_path(path) || is_unc_source_path(path);
+}
+
 // Hex-encode the exact UTF-8 bytes of the canonical source path. The virtual
 // URL has no source extension, nested separators, spaces or ambiguous escapes.
 // Subsong IDs are carried separately by foobar2000's playable_location.
 inline std::string make_reverse_path(std::string_view source) {
-    if (!is_local_source_path(source) && !http::is_file_url(source)) {
-        throw std::invalid_argument("Reverse Player requires a local file or HTTP/HTTPS file URL");
+    if (!is_windows_file_source(source) && !http::is_file_url(source)) {
+        throw std::invalid_argument("Reverse Player requires a local or network file, or HTTP/HTTPS file URL");
     }
 
     constexpr std::string_view digits = "0123456789abcdef";
@@ -87,8 +123,8 @@ inline std::string get_source_path(std::string_view path) {
         }
         source.push_back(static_cast<char>(static_cast<unsigned char>((high << 4) | low)));
     }
-    if (!is_local_source_path(source) && !http::is_file_url(source)) {
-        throw std::invalid_argument("Reverse Player requires a local file or HTTP/HTTPS file URL");
+    if (!is_windows_file_source(source) && !http::is_file_url(source)) {
+        throw std::invalid_argument("Reverse Player requires a local or network file, or HTTP/HTTPS file URL");
     }
     return source;
 }
@@ -140,7 +176,7 @@ inline reverse_location toggle_reverse_location(std::string_view path, std::uint
 // For quick menu availability checks only; exact URL validation is performed
 // by toggle_reverse_location() before any playlist is created.
 inline bool can_toggle_location(std::string_view path, std::uint32_t subsong = 0) noexcept {
-    return is_local_source_path(path) || (subsong == 0 && http::is_file_url(path)) || is_reverse_path(path);
+    return is_windows_file_source(path) || (subsong == 0 && http::is_file_url(path)) || is_reverse_path(path);
 }
 
 // The configured order only changes the mapping from destination index to

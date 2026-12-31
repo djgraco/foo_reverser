@@ -45,8 +45,12 @@ public:
     [[nodiscard]] const Cache* cache() const noexcept { return cache_.get(); }
     [[nodiscard]] bool ready() const noexcept { return cache_ != nullptr; }
 
-    template <typename Read, typename MakeCache, typename Abort>
-    void prepare(Read&& read, MakeCache&& make_cache, Abort& abort) {
+    struct no_verify {
+        template <typename Abort> void operator()(Abort&) const noexcept {}
+    };
+
+    template <typename Read, typename MakeCache, typename Abort, typename Verify = no_verify>
+    void prepare(Read&& read, MakeCache&& make_cache, Abort& abort, Verify&& verify = {}) {
         reset();
         InputChunk chunk;
         std::unique_ptr<Cache> pending;
@@ -79,6 +83,8 @@ public:
             throw reverse_stream_error("Source decoder returned no PCM audio");
         }
         pending->seal();
+        abort.check();
+        verify(abort); // Source validation must finish before publication.
         abort.check();
         cache_ = std::move(pending);
     }

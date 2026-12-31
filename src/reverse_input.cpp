@@ -1,4 +1,5 @@
 #include "reverse_path.h"
+#include "network_file.h"
 #include "reverse_stream.h"
 #include "sdk_pcm_cache.h"
 
@@ -132,6 +133,29 @@ http_snapshot download_http(const std::string& url, std::uint64_t limit, abort_c
     return {hint, std::move(path), stats};
 }
 
+network_file::identity network_identity(const t_filestats2& stats) {
+    network_file::identity result;
+    if (stats.haveSize()) result.size = stats.m_size;
+    if (stats.haveTimestamp()) result.modified = stats.m_timestamp;
+    return result;
+}
+
+network_file::identity network_identity(file::ptr const& handle, abort_callback& abort) {
+    network_file::identity result;
+    const auto size = handle->get_size(abort);
+    const auto modified = handle->get_timestamp(abort);
+    if (size != filesize_invalid) result.size = size;
+    if (modified != filetimestamp_invalid) result.modified = modified;
+    return result;
+}
+
+constexpr uint32_t file_stats_flags =
+    stats2_size | stats2_timestamp | stats2_fileOrFolder | stats2_remote;
+
+bool is_folder(const t_filestats2& stats) {
+    return stats.attrib_valid(t_filestats2::attr_folder) && stats.is_folder();
+}
+
 void apply_decoded_info(file_info& info, std::uint64_t frames, pcm::pcm_format format) {
     info.set_length(static_cast<double>(frames) / format.sample_rate);
     info.info_set_int("samplerate", format.sample_rate);
@@ -205,32 +229,48 @@ public:
             return;
         }
 
-        // Reject non-files and unsupported network sources before decode.
-        if (filesystem::g_is_remote(source_.c_str())) {
+        // UNC is explicitly a filesystem resource, distinct from HTTP.
+        // On current SDKs attr_network without attr_remote also identifies
+        // a mapped network drive. Never treat an ambiguous remote drive as
+        // a network share based solely on the remote flag.
+        const bool unc = is_unc_source_path(source_);
+        const bool fs_remote = filesystem::g_is_remote(source_.c_str());
+        if (!unc && fs_remote) throw exception_io_object_is_remote();
+        const auto stats = filesystem::g_get_stats2(source_.c_str(), file_stats_flags, abort);
+        const auto access = network_file::classify(unc,
+            fs_remote || (stats.attrib_valid(t_filestats2::attr_remote) && stats.is_remote()),
+            stats.attrib_valid(t_filestats2::attr_network) && stats.is_set(t_filestats2::attr_network));
+        if (access == network_file::access::unsupported_remote)
             throw exception_io_object_is_remote();
-        }
-        const auto stats = filesystem::g_get_stats2(source_.c_str(),
-            stats2_size | stats2_fileOrFolder | stats2_remote, abort);
-        if ((stats.attrib_valid(t_filestats2::attr_remote) && stats.is_remote()) ||
-            (stats.attrib_valid(t_filestats2::attr_network) &&
-             stats.is_set(t_filestats2::attr_network))) {
-            throw exception_io_object_is_remote();
-        }
-        if (!stats.haveSize() ||
-            (stats.attrib_valid(t_filestats2::attr_folder) && stats.is_folder())) {
+        if (!stats.haveSize() || is_folder(stats)) {
             pfc::throw_exception_with_message<exception_io_data>(
-                "Reverse Player requires a regular local file");
+                "Reverse Player requires a regular file of known size");
+        }
+
+        if (access == network_file::access::share) {
+            // Validate an actual read-only, seekable file handle. No encoded
+            // file snapshot is needed for ordinary network filesystem reads.
+            try {
+                filesystem::g_open_read(network_handle_, source_.c_str(), abort);
+                network_path_identity_ = network_identity(stats);
+                network_handle_identity_ = network_identity(network_handle_, abort);
+                network_file::require_file(network_handle_identity_, network_handle_->can_seek());
+                network_file::check_consistent(network_path_identity_, network_handle_identity_);
+                network_stats_ = stats;
+            } catch (const network_file::source_error& e) {
+                pfc::throw_exception_with_message<exception_io_data>(e.what());
+            }
         }
 
         // The outer hint is for the virtual URL, never for the original file.
         // Allow other redirectors (e.g. embedded cue handling) on the real path;
         // the scheme restriction and redirect guard prevent self-recursion.
         if (reason == input_open_decode) {
-            decoder_ ^= input_entry::g_open(input_decoder::class_guid, nullptr,
+            decoder_ ^= input_entry::g_open(input_decoder::class_guid, network_handle_,
                 source_.c_str(), logger_, abort);
             reader_ = decoder_;
         } else {
-            reader_ ^= input_entry::g_open(input_info_reader::class_guid, nullptr,
+            reader_ ^= input_entry::g_open(input_info_reader::class_guid, network_handle_,
                 source_.c_str(), logger_, abort);
         }
         abort.check();
@@ -248,7 +288,9 @@ public:
         abort.check();
         if (http_source_) {
             if (subsong != 0) throw exception_io_data();
-            info.copy(completed_http_info_ ? *completed_http_info_ : initial_http_info_);
+            info.copy(completed_source_info_ ? *completed_source_info_ : initial_http_info_);
+        } else if (network_handle_ && completed_source_info_) {
+            info.copy(*completed_source_info_);
         } else {
             reader_->get_info(subsong, info, abort);
         }
@@ -269,7 +311,9 @@ public:
 
     t_filestats2 get_stats2(uint32_t flags, abort_callback& abort) {
         abort.check();
-        auto stats = http_source_ ? http_stats_ : reader_->get_stats2_(source_.c_str(), flags, abort);
+        auto stats = http_source_ ? http_stats_ :
+            (network_handle_ && completed_source_info_ ? network_stats_ :
+             reader_->get_stats2_(source_.c_str(), flags, abort));
         // The virtual track is read-only regardless of source permissions.
         stats.set_readonly(true);
         return stats;
@@ -280,7 +324,7 @@ public:
         stream_.reset();
         legacy_duration_pending_ = false;
         live_duration_pending_ = false;
-        completed_http_info_.reset();
+        completed_source_info_.reset();
         if (http_source_) http_stats_ = initial_http_stats_;
         abort.check();
         redirect_guard guard;
@@ -288,6 +332,7 @@ public:
         input_decoder::ptr source_decoder = decoder_;
         auto source_subsong = subsong;
         auto pending_stats = initial_http_stats_;
+        auto pending_network_stats = network_stats_;
         const auto pcm_limit_mib = unknown_cache_limit_mib.get();
         const auto ram_limit = pcm::ram_cache_limit_bytes(ram_cache_limit_mib.get());
         // The compressed snapshot and its decoder are local RAII objects.
@@ -308,9 +353,10 @@ public:
             }
         }
         if (!source_decoder) throw exception_io_data();
+        if (network_handle_) pending_network_stats = verify_network_file(abort);
         file_info_impl info;
         source_decoder->get_info(source_subsong, info, abort);
-        // Local files passed open() checks; HTTP has a completed local snapshot.
+        // Local/network files passed open() checks; HTTP has a completed local snapshot.
         // An unknown duration is allowed, but decoding must reach EOF without
         // exceeding the independently configured total PCM budget.
         pcm::source_cache_policy policy{};
@@ -326,7 +372,7 @@ public:
             input_flag_no_postproc | input_flag_canonical_decode;
         // Allocate/copy the metadata before publishing any completed cache.
         std::shared_ptr<const file_info_impl> pending_info;
-        if (http_source_) {
+        if (http_source_ || network_handle_) {
             ensure_source_title(info, source_);
             info.info_remove("MD5");
             info.info_set("reversed", "yes");
@@ -341,17 +387,18 @@ public:
                 [ram_limit, policy](const audio_chunk& chunk) {
                     return std::make_unique<sdk_pcm_cache>(chunk.get_spec(), ram_limit,
                                                           policy.max_pcm_bytes);
-                }, abort);
+                }, abort, [&](abort_callback& a) {
+                    if (network_handle_) pending_network_stats = verify_network_file(a);
+                });
         } catch (const reverse_stream_error& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());
         } catch (const pcm::pcm_cache_limit_exceeded& e) {
             pfc::throw_exception_with_message<exception_io_data>(e.what());
         }
         active_subsong_ = subsong;
-        if (http_source_) {
-            completed_http_info_ = std::move(pending_info);
-            http_stats_ = pending_stats;
-        }
+        if (http_source_) http_stats_ = pending_stats;
+        if (network_handle_) network_stats_ = pending_network_stats;
+        completed_source_info_ = std::move(pending_info);
         legacy_duration_pending_ = policy.unknown_duration || http_source_;
         live_duration_pending_ = policy.unknown_duration || http_source_;
     }
@@ -380,7 +427,7 @@ public:
     bool decode_get_dynamic_info(file_info& info, double& timestamp_delta) {
         const auto* cache = stream_.cache();
         if (!legacy_duration_pending_ || !cache) return false;
-        if (completed_http_info_) info.copy(*completed_http_info_);
+        if (completed_source_info_) info.copy(*completed_source_info_);
         apply_decoded_info(info, cache->frame_count(), cache->format());
         timestamp_delta = 0;
         legacy_duration_pending_ = false;
@@ -396,7 +443,7 @@ public:
         input_live_info_t event;
         event.scope = input_live_info_t::scope_info;
         event.payload = file_info_filter::create(
-            [frames = cache->frame_count(), format = cache->format(), metadata = completed_http_info_]
+            [frames = cache->frame_count(), format = cache->format(), metadata = completed_source_info_]
             (trackRef, t_filestats, file_info& info) {
                 if (metadata) info.copy(*metadata);
                 apply_decoded_info(info, frames, format);
@@ -414,11 +461,36 @@ public:
     void remove_tags(abort_callback&) { throw exception_tagging_unsupported(); }
 
 private:
+    // Revalidate both path and open handle before/after sequential decoding.
+    // These are change/disconnect checks, not a cryptographic content proof.
+    t_filestats2 verify_network_file(abort_callback& abort) {
+        try {
+            abort.check();
+            auto stats = filesystem::g_get_stats2(source_.c_str(), file_stats_flags, abort);
+            if (is_folder(stats)) throw network_file::source_error("Reverse Player: network file became a folder");
+            const auto path_info = network_identity(stats);
+            const auto handle_info = network_identity(network_handle_, abort);
+            network_file::require_file(handle_info, network_handle_->can_seek());
+            network_file::check_unchanged(network_path_identity_, path_info);
+            network_file::check_unchanged(network_handle_identity_, handle_info);
+            network_file::check_consistent(path_info, handle_info);
+            abort.check();
+            stats.set_local_network();
+            stats.set_readonly(true);
+            return stats;
+        } catch (const network_file::source_error& e) {
+            pfc::throw_exception_with_message<exception_io_data>(e.what());
+        }
+    }
+
     std::string source_;
+    file::ptr network_handle_;
+    network_file::identity network_path_identity_, network_handle_identity_;
+    t_filestats2 network_stats_;
     bool http_source_ = false, http_decode_allowed_ = false;
     file_info_impl initial_http_info_;
     t_filestats2 initial_http_stats_, http_stats_;
-    std::shared_ptr<const file_info_impl> completed_http_info_;
+    std::shared_ptr<const file_info_impl> completed_source_info_;
     event_logger::ptr logger_;
     input_info_reader::ptr reader_;
     input_decoder::ptr decoder_;

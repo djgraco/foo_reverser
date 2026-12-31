@@ -1,4 +1,5 @@
 #include "../src/reverse_path.h"
+#include "../src/network_file.h"
 #include "../src/reverse_playback.h"
 #include "../src/reverse_preferences.h"
 #include "../src/reverse_playlist.h"
@@ -427,8 +428,8 @@ void test_paths() {
             "Incorrect canonical URL encoding");
     const std::array<std::string, 10> bad_sources{
         "", "C:\\foo.wav", "file://C:track.wav", "file://C:\\",
-        "file://", R"(file://\\server\share\track.wav)",
-        R"(file://\\?\UNC\server\share\track.wav)", "https://user@example.test/track.wav",
+        "file://", R"(file://\\server\share)",
+        R"(file://\\?\UNC\server\share)", "https://user@example.test/track.wav",
         make_reverse_path(sources[0]), std::string("file://C:/abc\0def", 17)
     };
     for (const auto& source : bad_sources) {
@@ -595,6 +596,67 @@ struct test_abort {
     bool cancelled = false;
     void check() const { if (cancelled) throw aborted(); }
 };
+
+void test_network_paths() {
+    const std::string paths[] = {
+        R"(file://\\server\share\track.wav)",
+        R"(file://\\DHT\Emisja\Folder A\track & #1.flac)",
+        R"(file://\\?\UNC\server\share\long folder\track.wav)",
+        R"(file://\\?\unc\server\share\track.mp3)",
+        "file:////server/share/folder/track.ogg",
+        "file:////192.168.1.5/music/Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87.wav",
+        R"(file://\\server\C$\archive\track.wav)"
+    };
+    for (const auto& source : paths) {
+        require(is_unc_source_path(source) && !is_local_source_path(source),
+                "UNC misclassified as local drive");
+        require(can_toggle_location(source, 7), "Network file menu disabled");
+        const auto location = toggle_reverse_location(source, 7);
+        const auto normal = toggle_reverse_location(location.path, location.subsong);
+        require(normal.path == source && normal.subsong == 7, "UNC path or subsong changed");
+    }
+    require(source_filename(paths[1]) == "track & #1.flac", "UNC title fallback changed");
+    require(is_local_source_path(R"(file://Z:\Music\track.wav)"), "Mapped drive lexical path rejected");
+    for (const auto source : {
+            R"(file://\\server)", R"(file://\\server\share)", R"(file://\\server\share\)",
+            R"(file://\\.\pipe\name)", R"(file://\\server\pipe\name)",
+            R"(file://\\server\IPC$\name)", R"(file://\\server\PiPe.\name)",
+            R"(file://\\server\mailslot\name)", R"(file://\\?\GLOBALROOT\Device\x)",
+            R"(file://\\?\UNC\server\share)", R"(file://\\server\share\..\track.wav)",
+            R"(file://\\server\share\file.wav:ads)", R"(file://\\server\share\\track.wav)",
+            R"(file://\\server@SSL\DavWWWRoot\track.wav)", "smb://server/share/track.wav",
+            "file://server/share/track.wav"}) {
+        require(!is_unc_source_path(source) && !can_toggle_location(source),
+                "Unsafe or unsupported UNC path enabled");
+        expect_throw<std::invalid_argument>([&] { (void)make_reverse_path(source); },
+                                            "Invalid UNC source accepted");
+    }
+}
+
+void test_network_file_policy() {
+    using namespace network_file;
+    require(classify(false, false, false) == access::local, "Local disk misclassified");
+    require(classify(false, true, false) == access::unsupported_remote, "Remote stream accepted");
+    require(classify(false, true, true) == access::unsupported_remote, "Ambiguous remote drive accepted");
+    require(classify(false, false, true) == access::share, "Known mapped drive rejected");
+    require(classify(true, false, false) == access::share, "Legacy SDK UNC rejected");
+    require(classify(true, true, true) == access::share, "Explicit UNC with remote attribute rejected");
+    const identity original{100, 42}, changed_size{101, 42}, changed_time{100, 43};
+    const identity unknown_size{std::nullopt, 42}, unknown_time{100, std::nullopt};
+    require_file(original, true);
+    check_consistent(original, unknown_time); // SDK handle may lack timestamp support.
+    check_unchanged(original, original);
+    check_unchanged(unknown_time, original);
+    expect_throw<source_error>([&] { require_file(original, false); }, "Nonseekable share accepted");
+    expect_throw<source_error>([&] { require_file(unknown_size, true); }, "Unknown file size accepted");
+    expect_throw<source_error>([] { require_file(identity{0, 42}, true); }, "Empty share file accepted");
+    for (const auto& bad : {changed_size, changed_time, unknown_size, unknown_time})
+        expect_throw<source_error>([&] { check_unchanged(original, bad); }, "Changed share identity accepted");
+    // Size and time accounting remain 64-bit on Win32.
+    const identity large{9ull * 1024 * 1024 * 1024, 0x1234567887654321ull};
+    require_file(large, true);
+    check_unchanged(large, large);
+}
 
 void test_http_sources() {
     using namespace foo_reverser::http;
@@ -912,6 +974,55 @@ void test_stream_failures() {
     require(!stream.ready() && test_cache::alive == 0, "Cache survived format change");
 }
 
+void test_network_verification_lifecycle() {
+    test_abort abort;
+    test_stream stream;
+    test_chunk output;
+    const network_file::identity baseline{100, 42};
+    unsigned validations = 0;
+    stream.prepare(test_source{}, factory, abort, [&](test_abort&) {
+        require(!stream.ready(), "Cache published before source verification");
+        network_file::check_unchanged(baseline, baseline);
+        ++validations;
+    });
+    require(stream.ready() && validations == 1, "Successful share preparation failed");
+    // Playback and seeks only use the PCM cache, not the network validator.
+    stream.seek(5000.0 / 48000.0, abort);
+    require(stream.run(output, abort), "Cached share playback failed");
+    verify_chunk(output, 5000);
+    require(validations == 1, "Playback attempted network validation");
+
+    for (const auto& changed : {network_file::identity{90, 42},
+                               network_file::identity{100, 43},
+                               network_file::identity{std::nullopt, 42}}) {
+        expect_throw<network_file::source_error>([&] {
+            stream.prepare(test_source{}, factory, abort, [&](test_abort&) {
+                require(!stream.ready(), "Old cache published during retry");
+                network_file::check_unchanged(baseline, changed);
+            });
+        }, "Network verification failure ignored");
+        require(!stream.ready() && test_cache::alive == 0, "Partial cache survived network file change");
+    }
+    expect_throw<std::runtime_error>([&] {
+        stream.prepare(test_source{}, factory, abort, [](test_abort&) {
+            throw std::runtime_error("Disconnected network share");
+        });
+    }, "Lost network share accepted");
+    require(!stream.ready() && test_cache::alive == 0, "Cache survived disconnect");
+    expect_throw<aborted>([&] {
+        stream.prepare(test_source{}, factory, abort, [](test_abort& a) { a.cancelled = true; });
+    }, "Cancellation during final verification ignored");
+    abort.cancelled = false;
+    require(!stream.ready() && test_cache::alive == 0, "Cache survived verification cancellation");
+    stream.prepare(test_source{}, factory, abort, [&](test_abort&) {
+        network_file::check_unchanged(baseline, baseline);
+    });
+    require(stream.ready() && stream.run(output, abort), "Retry after reconnect failed");
+    verify_chunk(output, 0);
+    stream.reset();
+    require(test_cache::alive == 0, "Cache survived successful network test");
+}
+
 void test_unknown_length_stream() {
     test_abort abort;
     test_stream stream;
@@ -990,6 +1101,8 @@ void run_reverse_stream_tests() {
     test_one_shot_playback();
     test_replace_selection();
     test_paths();
+    test_network_paths();
+    test_network_file_policy();
     test_http_sources();
     test_http_download();
     std::cout << "HTTP URL, response policy, snapshot byte copy, cancellation, failure, retry and 64-bit transfer tests passed\n";
@@ -998,6 +1111,8 @@ void run_reverse_stream_tests() {
     test_seek();
     test_stream_lifecycle();
     test_stream_failures();
+    test_network_verification_lifecycle();
+    std::cout << "UNC/mapped network path policy, file identity, disconnect/change/cancellation, cache publication and retry tests passed\n";
     test_unknown_length_stream();
     std::cout << "Unknown-length stream lifecycle passed (exact duration, seek, limit, missing EOF, cancellation, allocation failure, reinitialize)\n";
     std::cout << "Reverse URL, original filename/title fallback, playlist destination preference/command routing, one-shot playback selection, queue preservation/rollback, in-place selection matching/replacement/undo, selection order/subsong toggling, exact frame seeking, decode lifecycle and failure/cancellation tests passed\n";

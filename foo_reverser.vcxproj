@@ -58,6 +58,7 @@
     <ClInclude Include="src\sdk_pcm_cache.h" />
     <ClInclude Include="src\reverse_path.h" />
     <ClInclude Include="src\http_source.h" />
+    <ClInclude Include="src\network_file.h" />
     <ClInclude Include="src\reverse_stream.h" />
     <ClInclude Include="src\reverse_preferences.h" />
     <ClInclude Include="src\reverse_playlist.h" />

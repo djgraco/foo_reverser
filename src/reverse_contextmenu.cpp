@@ -211,7 +211,7 @@ public:
                 const auto track = tracks.get_item(playlist_source_index(i, count, reverse_order));
                 if (!track || !can_toggle_location(track->get_path(), track->get_subsong_index())) {
                     throw std::invalid_argument(
-                        "All selected tracks must be local files, HTTP/HTTPS file URLs or Reverse Player entries");
+                        "All selected tracks must be local or network files, HTTP/HTTPS file URLs or Reverse Player entries");
                 }
                 const auto location = toggle_reverse_location(
                     track->get_path(), track->get_subsong_index());

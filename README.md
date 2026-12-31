@@ -32,7 +32,7 @@ Open **Preferences > Tools > Reverse Player**.
 
 Under **Preferences > Advanced > Tools > Reverse Player**, set **Maximum RAM cache size (MiB)** per decoding instance. The default is 64 MiB; 0 uses temporary disk storage only.
 
-**Maximum PCM cache size for unknown-length or HTTP sources (MiB)** limits total decoded PCM (RAM or disk) for unknown-length local files and all supported HTTP/HTTPS files. The default is 8192 MiB (8 GiB). Known-length local files are not subject to this additional limit.
+**Maximum PCM cache size for unknown-length or HTTP sources (MiB)** limits total decoded PCM (RAM or disk) for unknown-length local or network-share files and all supported HTTP/HTTPS files. The default is 8192 MiB (8 GiB). Known-length local or network-share files are not subject to this additional limit.
 
 **Maximum HTTP download size (MiB)** limits the encoded file size before decoding. The default is 2048 MiB (2 GiB). Both total-size settings allow 1–65536 MiB. Exceeding either limit stops preparation without playing or converting partial audio.
 
@@ -48,10 +48,10 @@ The component uses native, keyboard-accessible controls.
 - Reversed tracks preserve the original sample rate, channel layout and metadata.
 - Virtual reversed tracks are read-only.
 - Long recordings may require additional preparation time and temporary disk space.
-- Local audio files with either a known or an unknown duration are supported if the source decoder reaches EOF.
+- Local audio files and ordinary seekable files on network shares (UNC paths or network drives recognized by foobar2000) are supported with either a known or an unknown duration if the source decoder reaches EOF. UNC file URLs are kept intact; the source is decoded directly via the network filesystem, without downloading a separate encoded copy. Size and available modification times are checked before and after preparation. Once the PCM cache is ready, reversed playback and seeks read the cache, not the share.
 - Direct HTTP/HTTPS audio files with a positive, unambiguous Content-Length and a complete HTTP 200 response are downloaded into an anonymous temporary file before decoding. Each playback or conversion downloads anew; no persistent download cache is kept. The temporary source file is released after PCM preparation or failure.
-- Live internet radio, playlists (including HLS/DASH), partial responses, chunked transfers, encoded HTTP bodies, multi-subsong HTTP files and UNC paths are not supported. The HTTP client must expose the final URL and response headers. HTTPS-to-HTTP final redirects are rejected.
-- HTTP metadata-only reads use already cached source metadata or a filename fallback without fetching the body. The final metadata and duration become available after preparation. Signed or private URL queries remain reversible inside the virtual playlist entry; do not share playlists containing sensitive links. HTTP requests, timeouts and redirects are managed by foobar2000.
+- Live internet radio, playlists (including HLS/DASH), partial responses, chunked transfers, encoded HTTP bodies, and multi-subsong HTTP files are not supported. The HTTP client must expose the final URL and response headers. HTTPS-to-HTTP final redirects are rejected.
+- HTTP metadata-only reads use already cached source metadata or a filename fallback without fetching the body. The final metadata and duration become available after preparation. Signed or private URL queries remain reversible inside the virtual playlist entry; do not share playlists containing sensitive links. HTTP requests, timeouts and redirects are managed by foobar2000. Network-share access, credentials and cancellation depend on Windows and the foobar2000 filesystem; Reverse Player does not store share credentials.
 - For unknown-length sources, the actual duration is available to the decoder after preparation; the displayed duration and seekbar depend on how the foobar2000 core handles its updated information.
 
 ## License
