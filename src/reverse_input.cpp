@@ -363,7 +363,7 @@ public:
         if (http_source_) {
             if (subsong != 0) throw exception_io_data();
             info.copy(completed_source_info_ ? *completed_source_info_ : initial_http_info_);
-        } else if (network_handle_ && completed_source_info_) {
+        } else if (network_handle_ && completed_source_info_ && subsong == active_subsong_) {
             info.copy(*completed_source_info_);
         } else {
             reader_->get_info(subsong, info, abort);

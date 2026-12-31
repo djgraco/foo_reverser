@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1
 
-- Prepare experimental macOS support (Intel and Apple Silicon) using the existing PCM, HTTP, playlist and decoder logic with native macOS file paths and mounted-volume checks.
+- Add experimental macOS support (Intel and Apple Silicon) using the existing PCM, HTTP, playlist and decoder logic with native macOS file paths and mounted-volume checks.
 - Add native Cocoa preferences backed by the existing configStore keys, with immediately applied settings, labeled controls and reset.
 - Add an Xcode 26 universal build, native macOS optimized and diagnostic core/filesystem tests, architecture-checked bundle packaging and combined Windows/macOS CI artifacts. Final versioned artifacts are manually requested and never published automatically. In-foobar2000 macOS and VoiceOver integration remain unverified.
 
@@ -12,7 +12,7 @@
 - Improve native preferences accessibility: separate labels and keyboard access keys for the name fields, without an unrelated dialog description.
 
 - Added support for files on network shares (UNC paths).
-- Added source-change checks when preparing audio from network shares.
+- Added source-change checks when preparing audio from network shares. Cached metadata is reused only for the decoded subsong.
 - Support bounded HTTP/HTTPS file snapshots: download the full validated response to temporary local storage before audio decoding; reject live, incomplete and unbounded responses.
 - Normalize HTTP status lines returned by the foobar2000 HTTP client, accept a single 206 range only when it covers the complete file, and use audio MIME fallback for generic download endpoints; improve status diagnostics.
 - Add an independent maximum HTTP download size (2048 MiB default), and apply the existing total PCM limit to all HTTP sources without changing its stored setting or default.
